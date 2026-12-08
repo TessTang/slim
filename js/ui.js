@@ -132,7 +132,13 @@ function labelWithPlate({ x, y, anchor, text, size, cls }) {
   ];
 }
 
-export function gauge({ kind, value, target, unit = '', label = '', height = 164, compact = false }) {
+// floorMin：「最低要吃多少」的那條線（只有上限型用得到，null＝不畫）。
+// baseLine：有氧加上去之前的基礎上限。給了而且小於 target，就把中間那段單獨畫成一條帶子，
+//           讓「這塊空間是有氧換來的、不吃也可以」看得出來。
+export function gauge({
+  kind, value, target, unit = '', label = '', height = 164, compact = false,
+  floorMin = null, baseLine = null,
+}) {
   const isCeiling = kind === 'ceiling';
   const val = Number.isFinite(value) ? value : 0;
   const mark = Number.isFinite(target) ? target : 0;
@@ -184,6 +190,26 @@ export function gauge({ kind, value, target, unit = '', label = '', height = 164
     }));
   }
 
+  const cardioKcal = isCeiling && Number.isFinite(baseLine) && baseLine > 0 && mark > baseLine
+    ? mark - baseLine
+    : 0;
+  if (cardioKcal > 0) {
+    const baseY = yOf(baseLine);
+    kids.push(svgEl('rect', {
+      x: colX, y: markY, width: colW, height: baseY - markY, class: 'g-band-cardio',
+    }));
+    kids.push(svgEl('line', {
+      x1: colX, y1: baseY, x2: colR, y2: baseY, class: 'g-band-edge',
+    }));
+    // 帶子太薄就放不下字（13px 的字要 15px 的高度），那時只留帶子與虛線。
+    if (baseY - markY >= 15) {
+      kids.push(svgEl('text', {
+        x: colX + colW / 2, y: (markY + baseY) / 2 + 4, 'text-anchor': 'middle',
+        class: 'g-band-text', text: `有氧 +${Math.round(cardioKcal)}`,
+      }));
+    }
+  }
+
   for (let v = 0; v <= axisMax + 1e-9; v += minorStep) {
     kids.push(svgEl('line', { x1: tickIn, y1: yOf(v), x2: tickMid, y2: yOf(v), class: 'g-minor' }));
   }
@@ -213,13 +239,31 @@ export function gauge({ kind, value, target, unit = '', label = '', height = 164
     }));
   }
 
+  const hasFloorMin = isCeiling && Number.isFinite(floorMin) && floorMin > 0 && floorMin < axisMax;
+  if (hasFloorMin) {
+    const fy = yOf(floorMin);
+    const under = val < floorMin;
+    kids.push(svgEl('line', {
+      x1: colX - 10, y1: fy, x2: colR + 10, y2: fy,
+      class: `g-min-line${under ? ' is-under' : ''}`,
+    }));
+    kids.push(...labelWithPlate({
+      x: colX + 2, y: fy + 15, anchor: 'start',
+      text: `最低 ${Math.round(floorMin)}`,
+      size: compact ? 11 : 13,
+      cls: `g-mark${under ? ' is-alert' : ''}${compact ? ' is-compact' : ''}`,
+    }));
+  }
+
   const midX = colX + colW / 2;
   if (isCeiling) {
     kids.push(svgEl('rect', {
       x: colX - 16, y: markY - 3.5, width: colW + 32, height: 3.5,
       class: over ? 'g-line-alert' : 'g-line-bone',
     }));
-    if (!over) {
+    // 有氧帶就在上限線下面，箭頭畫下去會正好壓在帶子上那行字 ⇒ 有帶子就不畫箭頭，
+    // 方向由帶子與虛線交代。
+    if (!over && cardioKcal === 0) {
       kids.push(svgEl('path', {
         d: `M${midX - 7} ${markY + 7} L${midX + 7} ${markY + 7} L${midX} ${markY + 18} Z`,
         class: 'g-arrow-bone',

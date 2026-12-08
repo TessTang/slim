@@ -136,7 +136,13 @@ export default {
         cell({
           which: 'kcal', divider: true, cap: '熱量', tone: TK.accentInk,
           big: n0(totals.kcal), small: `/ ${n0(ceil.ceiling)}`, limitTestid: 'kcal-ceiling',
-          note: left >= 0 ? `還可以吃 ${n0(left)} kcal` : `已超出上限 ${n0(-left)} kcal`,
+          // 有氧換來的空間要分開講：她要看的是「就算那段不吃，還剩多少」。
+          note: (left >= 0 ? `還可以吃 ${n0(left)} kcal` : `已超出上限 ${n0(-left)} kcal`)
+            + (ceil.cardio > 0
+              ? (ceil.base - totals.kcal >= 0
+                ? `（不吃有氧那段還有 ${n0(ceil.base - totals.kcal)}）`
+                : `（已吃掉有氧那段 ${n0(totals.kcal - ceil.base)}）`)
+              : ''),
           noteTone: left >= 0 ? TK.ink70 : TK.alertInk,
         }),
         cell({
@@ -153,7 +159,10 @@ export default {
         style: { flex: '1', cursor: 'pointer' },
       }, svg);
       return E('div', { style: card({ display: 'flex', padding: '10px 6px 0' }) },
-        wrap('kcal', gauge({ kind: 'ceiling', value: totals.kcal, target: ceil.ceiling, unit: 'kcal', label: 'kcal', height: 164 })),
+        wrap('kcal', gauge({
+          kind: 'ceiling', value: totals.kcal, target: ceil.ceiling, unit: 'kcal', label: 'kcal', height: 164,
+          floorMin: profile.kcalFloor, baseLine: ceil.base,
+        })),
         E('div', { style: { width: '2px', background: TK.cardSunk, margin: '6px 0 40px', borderRadius: '2px' } }),
         wrap('protein', gauge({ kind: 'floor', value: totals.protein, target: profile.proteinTargetG, unit: 'g', label: '蛋白 g', height: 164 })));
     }

@@ -359,6 +359,13 @@ main button:active:not(:disabled):not(.item-del):not(.stepper-btn) {
 .slim-gauge .g-mark.is-alert { fill: var(--alert-ink); }
 .slim-gauge .g-gap { fill: var(--ink); font-size: 13px; font-weight: 700; }
 .slim-gauge .g-gap.is-alert { fill: var(--alert-ink); }
+/* 有氧換來的那一段：淺藍帶子 ＋ 虛線下緣。字只能用 accent-ink（accent 當字不合格）。 */
+.slim-gauge .g-band-cardio { fill: var(--accent-2); opacity: 0.30; }
+.slim-gauge .g-band-edge { stroke: var(--accent-ink); stroke-width: 1.6; stroke-dasharray: 6 4; }
+.slim-gauge .g-band-text { fill: var(--accent-ink); font-size: 12px; font-weight: 700; }
+/* 最低攝取線。吃不到的時候轉警示色，和上限那條（實心骨色）長得不一樣才分得出來。 */
+.slim-gauge .g-min-line { stroke: var(--ink-62); stroke-width: 2; stroke-dasharray: 3 3; }
+.slim-gauge .g-min-line.is-under { stroke: var(--alert-ink); stroke-width: 2.6; }
 .slim-gauge .g-base { stroke: var(--ink-62); stroke-width: 1.6; }
 .slim-gauge .g-label { fill: var(--ink-70); font-size: 13px; letter-spacing: 1px; }
 

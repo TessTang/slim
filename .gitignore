@@ -2,6 +2,9 @@
 .claude/
 design-demos/
 
+# private/：她的匯入檔（身高、InBody、目標）。repo 是公開的，這些只能在本機與她的資料庫裡。
+private/
+
 # 備份檔
 *.bak-*
 

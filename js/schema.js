@@ -30,6 +30,9 @@ export const DEFAULT_PROFILE = {
   sex: 'female',
   proteinTargetG: 99,
   kcalTargetBase: 1300,
+  // 最低攝取：量柱上那條「不要低於這裡」的線。null＝不畫。
+  // 它是她自己決定的數字（通常取 InBody 的 BMR），不是程式算出來的，所以放 profile。
+  kcalFloor: null,
   tdeeFormula: 1750,
   activityFactor: 1.375,
   waterTargetMl: 2000,
