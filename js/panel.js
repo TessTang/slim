@@ -93,7 +93,11 @@ export const backupName = (kind, now) => (kind === 'json'
 
 // ---- Profile 的目標設定 ----
 
+// optional 的欄位可以留白（存成 null）。身高與年齡是 2026-12-08 從原始碼拿掉的個人資料，
+// 沒填也要能存其他目標，所以不能跟著走「不能留空」那條。
 const GOAL_FIELDS = [
+  { key: 'heightCm', label: '身高', unit: 'cm', step: 0.5, min: 80, max: 250, optional: true },
+  { key: 'age', label: '年齡', unit: '歲', step: 1, min: 10, max: 120, optional: true, int: true },
   { key: 'proteinTargetG', label: '蛋白目標', unit: 'g', step: 1, min: 0, max: 400 },
   { key: 'kcalTargetBase', label: '熱量基礎上限', unit: 'kcal', step: 10, min: 0, max: 6000 },
   { key: 'waterTargetMl', label: '飲水目標', unit: 'ml', step: 100, min: 0, max: 8000 },
@@ -107,11 +111,15 @@ export function parseGoals(draft) {
   const errors = [];
   for (const f of GOAL_FIELDS) {
     const raw = String(draft[f.key] ?? '').trim();
-    if (raw === '') { errors.push(`${f.label}不能留空`); continue; }
+    if (raw === '') {
+      if (f.optional) { patch[f.key] = null; continue; }
+      errors.push(`${f.label}不能留空`);
+      continue;
+    }
     const n = Number(raw);
     if (!Number.isFinite(n)) { errors.push(`${f.label}要是數字`); continue; }
     if (n < f.min || n > f.max) { errors.push(`${f.label}要在 ${f.min} 到 ${f.max} 之間`); continue; }
-    patch[f.key] = f.key === 'dayRolloverHour' ? Math.round(n) : n;
+    patch[f.key] = (f.int || f.key === 'dayRolloverHour') ? Math.round(n) : n;
   }
   return errors.length ? { ok: false, errors } : { ok: true, patch };
 }
@@ -504,7 +512,8 @@ export function openPanel(ctx) {
         el('input', {
           id: `panel-${f.key}`, type: 'number', inputmode: 'decimal',
           step: String(f.step), min: String(f.min), max: String(f.max),
-          class: 'mono', value: draft[f.key],
+          // 哪幾欄可以留白要看得出來：目標體重與目標體脂率是必填，留空按「存」會被擋下。
+          class: 'mono', value: draft[f.key], placeholder: f.optional ? '沒填也可以' : '必填',
           dataset: { testid: `goal-${f.key}` },
           oninput: (ev) => { draft[f.key] = ev.target.value; },
           style: {
@@ -515,7 +524,8 @@ export function openPanel(ctx) {
         el('span', { class: 'panel-unit' }, f.unit))));
 
     return sec('目標設定',
-      '這些是兩根量柱與達成率的基準。跑滿 14 天後可以用趨勢畫面的實測 TDEE 回來調熱量。',
+      '這些是兩根量柱與達成率的基準。跑滿 14 天後可以用趨勢畫面的實測 TDEE 回來調熱量。'
+      + '身高與年齡只給 BMI、腰高比與理想範圍用，沒填也能存，只是那幾個欄位會顯示「—」。',
       ...rows,
       el('p', { class: 'panel-note is-mute' }, '換日時間 4 點的意思是：半夜 2 點吃的宵夜算前一天。'),
       el('div', { class: 'panel-btns' },
