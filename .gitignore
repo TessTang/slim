@@ -9,5 +9,6 @@ design-demos/
 # 而 repo 是公開的。檔案留在本機，用 http 開就能跑。
 tests.html
 
-# 你自己的 Firebase 設定（含 apiKey）。範本是 firebase-config.example.js。
-firebase-config.js
+# firebase-config.js 刻意上傳（Tess 2026-12-08 裁決）：
+# 沒有它，線上版就連不上 Firebase、也就不會要求登入。Firebase 的 web config
+# 本來就設計成公開，真正的鎖是 Firestore 安全規則 ＋ Authentication 的授權網域。
