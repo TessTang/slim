@@ -28,6 +28,34 @@ function ratioOf(food, amount, unit) {
   throw new Error(`無法換算：unit ${unit} 對 basis ${food.basis}`);
 }
 
+// 一樣食物「選下去就該出現的份量」。食物自己記住 defaultAmount 與 defaultUnit，
+// 所以奇亞籽可以預設 10 g 而不是 1 份（1 份 = 20 g，她每天只吃半份）。
+// 沒設過、或設了程式換算不出來的組合（例如要用 g 卻不知道一份幾克），就退回安全值。
+export function defaultPortion(food) {
+  const f = food || {};
+  const amount = Number(f.defaultAmount);
+  const hasGrams = Number.isFinite(f.servingGrams) && f.servingGrams > 0;
+  const wantG = f.defaultUnit === 'g';
+  const wantServing = f.defaultUnit === 'serving';
+
+  if (f.basis === 'perServing') {
+    const unit = wantG && hasGrams ? 'g' : 'serving';
+    const fallback = unit === 'g' ? f.servingGrams : 1;
+    return { amount: amount > 0 ? amount : fallback, unit };
+  }
+  // per100g：預設就是克（或毫升）。只有在知道一份幾克時才允許用「份」。
+  const unit = wantServing && hasGrams ? 'serving' : 'g';
+  const fallback = unit === 'serving' ? 1 : 100;
+  return { amount: amount > 0 ? amount : fallback, unit };
+}
+
+// 「把這次的份量設成預設」要寫回去的那兩個欄位。只回 patch，不碰 store。
+export function portionAsDefault(amount, unit) {
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('份量要大於 0');
+  if (unit !== 'g' && unit !== 'serving') throw new Error('單位只能是 g 或 serving');
+  return { defaultAmount: amount, defaultUnit: unit };
+}
+
 export function scaleFood(food, amount, unit) {
   if (!Number.isFinite(amount)) throw new Error('份量必須是數字');
   const ratio = ratioOf(food, amount, unit);

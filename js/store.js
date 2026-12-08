@@ -64,6 +64,11 @@ function normalizeFood(raw) {
     carb: Number(raw.carb) || 0,
     sodium: Number.isFinite(raw.sodium) ? raw.sodium : null,
     defaultAmount: Number.isFinite(raw.defaultAmount) ? raw.defaultAmount : (basis === 'perServing' ? 1 : 100),
+    // 預設份量用哪個單位算。per100g 的東西本來就只有克；perServing 的東西
+    // 只有在知道「一份幾克」時才准用克（不然換算不出來）。見 nutrition.defaultPortion。
+    defaultUnit: raw.defaultUnit === 'g' || raw.defaultUnit === 'serving'
+      ? raw.defaultUnit
+      : (basis === 'perServing' ? 'serving' : 'g'),
     source: raw.source === 'ai' || raw.source === 'manual' ? raw.source : 'label',
     useCount: Number.isFinite(raw.useCount) ? raw.useCount : 0,
     updatedAt: raw.updatedAt || nowIso(),
