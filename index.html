@@ -196,10 +196,12 @@ function renderMode() {
     onclick: openDataPanel,
   },
     el('span', { class: 'm-1' }, local ? '本機資料' : '已同步', el('span', { class: 'm-arrow' }, '›')),
+    // 2026-12-08 Tess：信箱不要顯示在頁首（而且它很長，會把整條頁首撐出螢幕）。
+    // 登入的是誰在「資料與設定」面板裡看得到。
     el('span', { class: 'm-2' },
       local
         ? (app.store.configured ? '點這裡登入' : '未連 Firebase')
-        : (app.store.user && app.store.user.email) || '已登入')));
+        : '資料與設定')));
 }
 
 function renderChrome() {

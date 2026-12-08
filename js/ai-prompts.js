@@ -3,7 +3,6 @@
 import { MEALS } from './schema.js';
 
 const MEAL_KEYS = MEALS.map(m => m.key);
-const MEAL_LABEL = Object.fromEntries(MEALS.map(m => [m.key, m.label]));
 
 // 契約 §7 的頂層與項目欄位。頂層出現清單外的欄位要擋下。
 const TOP_FIELDS = ['type', 'date', 'meal', 'items', 'notes'];
@@ -55,15 +54,19 @@ function nz(v) {
 
 // metric 是最近一次身體組成量測（Metric），沒給就用 goal-slim §二 的基準值。
 // 契約 §7 的參數表沒有 metric，但身體組成不在 Profile 裡，缺它提示詞就沒有上下文。
-export function buildPhotoPrompt({ profile, day, totals, note, meal, date, metric }) {
+// 2026-12-08 Tess 裁決：照片估算不需要身體組成與階段目標——那些只影響最後那句建議，
+// 估算本身用不到，而且等於把一堆身體數字送給外部的 AI。所以這支只留：
+// 減脂的立場（蛋白抓準、寧可高估）＋今天剩餘額度與蛋白缺口。
+// 身體資料只留在「期間分析報告」那支，那支本來就是在分析身體變化。
+export function buildPhotoPrompt({ profile, day, totals, note, meal, date }) {
   const p = profile || {};
-  const m = metric || BASELINE_METRIC;
   const t = totals || {};
   const d = day || {};
 
   const mealKey = MEAL_KEYS.includes(meal) ? meal : MEAL_KEYS[0];
-  const mealLabel = MEAL_LABEL[mealKey];
-  const theDate = DATE_RE.test(date || '') ? date : (m.date || todayIsoDate());
+  // 日期只有兩個來源：畫面上選的，或今天。以前還會退到「最後一次量測的日期」，
+  // 那會讓提示詞寫著一個幾天前的日期。
+  const theDate = DATE_RE.test(date || '') ? date : todayIsoDate();
 
   const ceiling = nz(p.kcalTargetBase) + nz(d.cardioKcal);
   const eaten = nz(t.kcal);
@@ -73,51 +76,39 @@ export function buildPhotoPrompt({ profile, day, totals, note, meal, date, metri
   const userNote = String(note || '').trim();
 
   return [
-    '你是協助我做減脂飲食紀錄的營養分析助理。我附上一張餐點照片，請你估算裡面每一樣菜色的營養素。',
+    '只回一段 JSON，放在 ```json 程式碼框裡，框外一個字都不要寫。',
+    '不要開場白（例如「幫您估算如下」）、不要說明、不要問我問題、不要先給文字版再給 JSON。',
+    '',
+    '照這個結構，欄位名一字不可改：',
+    '',
+    '```json',
+    photoJsonExample(theDate, mealKey),
+    '```',
+    '',
+    '## 規則',
+    `- \`type\` 固定 "meal_estimate"、\`date\` 填 "${theDate}"、\`meal\` 填 "${mealKey}"`,
+    '- 最外層只能有 type、date、meal、items、notes 五個欄位，多一個我的程式就會擋掉',
+    '- 照片裡的菜色**一樣一筆**，不可以只給一個合計。便當要拆成白飯、主菜、每一樣配菜',
+    '- 每一筆都要有 name、grams、kcal、kcal_low、kcal_high、protein、fat、carb、sodium、confidence',
+    '- 數字就是數字：不要帶單位、不要寫成 "200-250" 這種區間字串',
+    '- `kcal_low` ≤ `kcal` ≤ `kcal_high`；`sodium` 單位毫克，估不出來填 null',
+    '- `confidence` 只能是 "high"、"medium"、"low"',
+    '- 範圍：kcal 0–5000、protein 0–300、fat 0–300、carb 0–600、grams 0–5000、sodium 0–20000',
+    '- `notes` 一兩句：哪幾樣的份量你最沒把握，以及這一餐對我今天剩下的額度有什麼影響',
+    '',
+    '## 錯誤示範（這樣我的程式會整筆擋掉）',
+    '```json',
+    JSON.stringify({ name: '豬肉滿福堡', grams: 180, kcal: 389, protein: 22 }),
+    '```',
+    '食物的欄位直接放在最外層、沒有信封，就是錯的。食物一定要放在 `items` 陣列裡。',
+    '',
+    '## 我的情況（估算時用）',
+    '- 我在減脂，肌肉一公斤都不能掉，所以**蛋白質請抓準**；克數不確定時寧可把熱量估高，不要低估。',
+    `- 今天熱量上限 ${ceiling} kcal，已吃 ${Math.round(eaten)}，還剩 ${Math.round(ceiling - eaten)}。`,
+    `- 蛋白質目標 ${protTarget} g，已吃 ${num(protEaten)} g，還差 ${protGap} g。`,
     '',
     '## 我的補充說明',
     userNote || '（這次沒有補充說明，請完全依照片判斷。）',
-    '',
-    '## 我的身體資料',
-    `- ${isNum(p.age) ? p.age : 32} 歲，${p.sex === 'male' ? '男性' : '女性'}，身高 ${num(p.heightCm, 0)} cm`,
-    `- 最近一次身體組成量測（${m.date} · ${SOURCE_LABEL[m.source] || m.source}）：`,
-    `  體重 ${num(m.weightKg)} kg、體脂率 ${num(m.bodyFatPct)}%、肌肉量 ${num(m.muscleKg)} kg、` +
-      `骨骼肌量 ${num(m.smmKg)} kg、除脂體重 ${num(m.ffmKg)} kg、BMR ${num(m.bmrKcal, 0)} kcal、` +
-      `內臟脂肪指數 ${num(m.visceral, 0)}、細胞外液比例 ${num(m.ecwRatio)}%`,
-    `- 階段目標：體脂降到 ${num(p.goalBodyFatPct, 0)}%、體重 ${num(p.goalWeightKg)} kg。` +
-      '我的體重與 BMI 都在正常範圍，問題是體脂過高而肌肉貼在理想下緣，',
-    '  所以要減的是脂肪不是體重，肌肉一公斤都不能掉。估算時請把蛋白質抓準一點。',
-    '',
-    '## 我今天的額度與已經吃掉的量',
-    `- 日期 ${theDate}，這一餐要記在「${mealLabel}」`,
-    `- 熱量上限 ${ceiling} kcal（基礎 ${nz(p.kcalTargetBase)} + 有氧 ${nz(d.cardioKcal)}），` +
-      `目前已吃 ${Math.round(eaten)} kcal，還剩 ${Math.round(ceiling - eaten)} kcal`,
-    `- 蛋白質目標 ${protTarget} g，目前 ${num(protEaten)} g，還差 ${protGap} g`,
-    `- 今天已吃的其他營養素：脂肪 ${num(t.fat)} g、碳水 ${num(t.carb)} g、鈉 ${num(t.sodium, 0)} mg`,
-    '',
-    '## 請你做的事',
-    '1. 把照片裡的菜色**逐樣分開列出，一樣菜一筆**。**不可以只給一個總熱量或只回一筆合計**。',
-    '   如果是便當，請至少拆成白飯、主菜、以及每一樣配菜，分開估。',
-    '2. 每一樣都要給：名稱、估計克數、熱量（保守值 / 最可能值 / 樂觀值）、蛋白質、脂肪、碳水、鈉、把握程度。',
-    '3. 把握程度只能是 high、medium、low 三者之一。',
-    '4. 在 notes 欄裡說明**哪幾樣的份量你最沒把握**、為什麼，再用一句話講這一餐對我今天剩下的額度有什麼影響。',
-    '5. 克數看不準時寧可給保守（偏高）的熱量，不要低估。',
-    '',
-    '## 回覆格式（這段最重要）',
-    '只輸出一段 JSON，前後不要加任何說明文字，不要用程式碼圍欄。欄位名一字不可改，照這個結構：',
-    '',
-    photoJsonExample(theDate, mealKey),
-    '',
-    '欄位規則：',
-    '- `type` 固定是 "meal_estimate"',
-    `- \`date\` 填 "${theDate}"，\`meal\` 填 "${mealKey}"`,
-    '- `items` 至少一筆；`name` 不可以是空字串',
-    '- `grams`、`kcal`、`protein`、`fat`、`carb` 必須是數字，不要帶單位、不要寫成 "200-250" 這種區間字串',
-    '- `kcal_low` 小於等於 `kcal` 小於等於 `kcal_high`',
-    '- `sodium` 單位是毫克，估不出來就填 null',
-    `- \`confidence\` 只能是 "high"、"medium"、"low"`,
-    '- 數值範圍：kcal 0 到 5000、protein 0 到 300、fat 0 到 300、carb 0 到 600、grams 0 到 5000、sodium 0 到 20000',
-    '- 上面五個頂層欄位（type、date、meal、items、notes）之外**不要多加任何欄位**，多一個我的程式就會整筆擋掉。',
   ].join('\n');
 }
 
@@ -306,6 +297,7 @@ export function parseAiReply(text) {
   }
 
   let firstSyntaxError = null;
+  const found = [];
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] !== '{') continue;
     const end = matchBrace(raw, i);
@@ -313,13 +305,17 @@ export function parseAiReply(text) {
     const slice = raw.slice(i, end + 1);
     try {
       const value = JSON.parse(slice);
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        return { ok: true, payload: value };
-      }
+      if (value && typeof value === 'object' && !Array.isArray(value)) found.push(value);
     } catch (err) {
       if (!firstSyntaxError) firstSyntaxError = err.message;
     }
   }
+  // 挑「最像信封」的那一個，不是第一個。AI 先講一段話再附 JSON 時，
+  // 文字裡可能夾著別的大括號；而回一串食物時第一個物件會是某一道菜。
+  const envelope = found.find(v => v.type === 'meal_estimate' && Array.isArray(v.items))
+    || found.find(v => Array.isArray(v.items));
+  if (envelope) return { ok: true, payload: envelope };
+  if (found.length) return { ok: true, payload: found[0] };
 
   return {
     ok: false,
@@ -351,6 +347,68 @@ function matchBrace(s, open) {
     }
   }
   return -1;
+}
+
+// AI 常見的兩種走樣：只回一串食物、或把一樣食物的欄位直接攤在最外層。
+// 這兩種我們自己包得回來——而且日期與餐次本來就該用畫面上選的那個，
+// 讓模型填只是多一個出錯點。回傳 fixes 說明動了什麼，畫面上要照實講。
+// 注意：這裡只修「形狀」，營養數字一律照樣進 validatePayload 嚴格驗。
+export function coerceEnvelope(value, context) {
+  const ctx = context || {};
+  const fixes = [];
+  let src = value;
+  let items = null;
+
+  if (Array.isArray(value)) {
+    items = value;
+    src = {};
+    fixes.push('AI 只回了一串食物，已自動包成一餐');
+  } else if (value && typeof value === 'object') {
+    if (Array.isArray(value.items)) {
+      items = value.items;
+    } else if (looksLikeItem(value)) {
+      items = [value];
+      src = {};
+      fixes.push('AI 把食物欄位放在最外層（沒有信封），已自動包成一餐');
+    }
+  }
+  if (!items) return { payload: value, fixes: [] };
+
+  const date = DATE_RE.test(ctx.date || '') ? ctx.date
+    : (typeof src.date === 'string' && DATE_RE.test(src.date) ? src.date : todayIsoDate());
+  const meal = MEAL_KEYS.includes(ctx.meal) ? ctx.meal
+    : (MEAL_KEYS.includes(src.meal) ? src.meal : MEAL_KEYS[0]);
+
+  if (typeof src.date === 'string' && src.date !== date) {
+    fixes.push(`AI 填的日期是 ${src.date}，改用畫面上選的 ${date}`);
+  }
+  if (typeof src.meal === 'string' && src.meal !== meal) {
+    fixes.push(`AI 填的餐次是 ${src.meal}，改用畫面上選的 ${meal}`);
+  }
+  if (src.type !== undefined && src.type !== 'meal_estimate') {
+    fixes.push(`AI 的 type 是 ${JSON.stringify(src.type)}，已改成 meal_estimate`);
+  }
+
+  const extra = Object.keys(src).filter(k => !TOP_FIELDS.includes(k));
+  if (extra.length) fixes.push(`忽略 AI 多給的欄位：${extra.join('、')}`);
+
+  return {
+    payload: {
+      type: 'meal_estimate',
+      date,
+      meal,
+      items,
+      notes: typeof src.notes === 'string' ? src.notes : '',
+    },
+    fixes,
+  };
+}
+
+// 「看起來是一筆食物」：有名字，而且至少有一個營養數字。
+// 條件放這麼鬆是因為包錯了也只是進驗證然後被擋，不會寫進資料。
+function looksLikeItem(o) {
+  if (typeof o.name !== 'string' || !o.name.trim()) return false;
+  return ['kcal', 'grams', 'protein', 'fat', 'carb'].some(k => isNum(o[k]));
 }
 
 /* ---------- 驗證 ---------- */

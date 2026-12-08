@@ -5,7 +5,7 @@ import { el, clear, toast } from '../ui.js';
 import { dayTotals, addDays, measuredTdee } from '../nutrition.js';
 import {
   buildPhotoPrompt, buildReportPrompt,
-  parseAiReply, validatePayload, payloadToDayItems,
+  parseAiReply, coerceEnvelope, validatePayload, payloadToDayItems,
 } from '../ai-prompts.js';
 
 const NOTE_SAMPLE = '圖片中的是便當，炸雞腿有去皮';
@@ -136,20 +136,12 @@ export default {
       return { day, totals: dayTotals(day) };
     }
 
-    async function latestMetric(date) {
-      const list = await ctx.store.listMetrics(addDays(date, -400), date);
-      const gym = list.filter(m => m.source === 'gym');
-      const pick = gym.length ? gym : list;
-      return pick.length ? pick[pick.length - 1] : null;
-    }
-
     async function generate() {
       if (st.mode === 'photo') {
         const { day, totals } = await loadDay(st.date);
         st.prompt = buildPhotoPrompt({
           profile: ctx.profile, day, totals,
           note: st.note, meal: st.meal, date: st.date,
-          metric: await latestMetric(st.date),
         });
       } else {
         const from = addDays(st.date, -(st.periodDays - 1));
@@ -203,6 +195,7 @@ export default {
       st.errors = null;
       st.parseError = null;
       st.pending = null;
+      st.fixes = null;
 
       const parsed = parseAiReply(st.reply);
       if (!parsed.ok) {
@@ -211,7 +204,12 @@ export default {
         return;
       }
 
-      const checked = validatePayload(parsed.payload);
+      // 形狀先扶正（只回一串食物、或把食物攤在最外層都還救得回來），
+      // 營養數字照樣進嚴格驗證。扶正了什麼要讓她看到，不可以默默改。
+      const fixed = coerceEnvelope(parsed.payload, { date: st.date, meal: st.meal });
+      st.fixes = fixed.fixes;
+
+      const checked = validatePayload(fixed.payload);
       if (!checked.ok) {
         st.errors = checked.errors;
         render();
@@ -378,6 +376,12 @@ export default {
           el('ul', {}, ...st.errors.map(m => el('li', {}, m))),
           el('div', { class: 'ai-note' }, '把這幾條貼回去叫 AI 重出一次，比自己手改快。'),
         ));
+      } else if (st.pending && st.fixes && st.fixes.length) {
+        pad.appendChild(el('div', { class: 'ai-ok', id: 'ai-parse-ok', dataset: { testid: 'ai-fixes' } },
+          `驗證通過：${st.pending.items.length} 筆項目，` +
+          `要記到 ${st.pending.payload.date} 的${mealLabel(st.pending.payload.meal)}。還沒寫入。`,
+          el('ul', { style: { margin: '8px 0 0 18px' } },
+            ...st.fixes.map(f => el('li', {}, f)))));
       } else if (st.pending) {
         pad.appendChild(el('div', { class: 'ai-ok', id: 'ai-parse-ok' },
           `驗證通過：${st.pending.items.length} 筆項目，` +

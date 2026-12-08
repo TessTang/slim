@@ -54,11 +54,15 @@ button { font-family: inherit; color: inherit; }
   border-right: var(--rule);
 }
 
-.topbar-brand strong { font-size: var(--fs-h2); letter-spacing: 1px; }
-.topbar-brand span { font-size: var(--fs-tiny); color: var(--ink-62); }
+/* 2026-12-08 實錯：390 寬時整條頁首 402px、超出螢幕 12px，品牌字還被擠成兩行。
+   三件事一起修——品牌不換行、日期區可縮、右邊那塊也可縮。 */
+.topbar-brand { flex: 0 0 auto; }
+.topbar-brand strong { font-size: var(--fs-h2); letter-spacing: 1px; white-space: nowrap; }
+.topbar-brand span { font-size: var(--fs-tiny); color: var(--ink-62); white-space: nowrap; }
 
 .datenav {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
 }
@@ -115,6 +119,8 @@ button { font-family: inherit; color: inherit; }
 }
 
 .topbar-mode {
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -413,7 +419,7 @@ table.data tr.total td { border-top: 2px solid var(--ink); border-bottom: none; 
 }
 .mode-btn .m-1 { color: var(--ink); font-size: var(--fs-label); }
 .mode-btn .m-1 .m-arrow { color: var(--ink-62); margin-left: 4px; }
-.mode-btn .m-2 { white-space: nowrap; max-width: 15ch; overflow: hidden; text-overflow: ellipsis; }
+.mode-btn .m-2 { white-space: nowrap; max-width: 10ch; overflow: hidden; text-overflow: ellipsis; }
 .mode-btn:hover .m-1, .mode-btn:focus-visible .m-1 { text-decoration: underline; }
 
 /* ---- 資料與設定面板。覆蓋層，不佔分頁、不改 hash ---- */

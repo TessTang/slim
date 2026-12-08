@@ -133,13 +133,13 @@ export default {
       };
       return E('div', { style: { display: 'flex', borderBottom: `1px solid ${TK.line}` } },
         cell({
-          which: 'kcal', divider: true, cap: '熱量 · 壓住', tone: TK.accentInk,
+          which: 'kcal', divider: true, cap: '熱量', tone: TK.accentInk,
           big: n0(totals.kcal), small: `/ ${n0(ceil.ceiling)}`, limitTestid: 'kcal-ceiling',
           note: left >= 0 ? `還可以吃 ${n0(left)} kcal` : `已超出上限 ${n0(-left)} kcal`,
           noteTone: left >= 0 ? TK.ink70 : TK.alert,
         }),
         cell({
-          which: 'protein', divider: false, cap: '蛋白 · 填滿', tone: TK.ink,
+          which: 'protein', divider: false, cap: '蛋白', tone: TK.ink,
           big: n0(totals.protein), small: `/ ${n0(profile.proteinTargetG)} g`, limitTestid: 'protein-target',
           note: gap > 0 ? `還差 ${n1(gap)} g 才填滿` : '已填滿',
         }));
@@ -526,6 +526,20 @@ export default {
       });
       if (day.didResistance) box.checked = true;
 
+      // 打字不寫入，按「存」才寫入——不然在手機上打完收鍵盤，根本不知道存了沒。
+      const saveCardio = () => {
+        const raw = input.value.trim();
+        if (raw === '') {
+          persist((d) => { d.cardioKcal = null; });
+          toast('有氧消耗已清掉，今日上限回到基礎值', 'info');
+          return;
+        }
+        const v = Math.max(0, Number(raw));
+        if (!Number.isFinite(v)) { toast('有氧消耗要填數字', 'error'); return; }
+        persist((d) => { d.cardioKcal = v; });
+        toast(`有氧 ${n0(v)} kcal 已存，今日上限加回去了`, 'ok');
+      };
+
       const input = E('input', {
         type: 'number',
         inputmode: 'numeric',
@@ -535,11 +549,7 @@ export default {
         value: cardio == null ? '' : String(cardio),
         dataset: { testid: 'cardio-input' },
         'aria-label': '有氧消耗 kcal',
-        onchange: (ev) => {
-          const raw = ev.target.value.trim();
-          const v = raw === '' ? null : Math.max(0, Number(raw));
-          persist((d) => { d.cardioKcal = (v == null || Number.isNaN(v)) ? null : v; });
-        },
+        onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); saveCardio(); } },
         style: {
           width: '96px', background: 'transparent', border: `1px solid ${TK.ink62}`, color: TK.ink,
           fontFamily: MONO, fontSize: '17px', padding: '8px 10px', textAlign: 'right',
@@ -555,8 +565,17 @@ export default {
           E('span', { style: { fontFamily: MONO, fontSize: '14px', color: TK.ink62 } }, 'kcal'),
           E('button', {
             type: 'button',
+            dataset: { testid: 'cardio-save' },
+            onclick: saveCardio,
+            style: Object.assign(solidBtn(), { width: 'auto', padding: '8px 16px', fontSize: '14px' }),
+          }, '存'),
+          E('button', {
+            type: 'button',
             dataset: { testid: 'cardio-default' },
-            onclick: () => persist((d) => { d.cardioKcal = CARDIO_DEFAULT; }),
+            onclick: () => {
+              input.value = String(CARDIO_DEFAULT);
+              saveCardio();
+            },
             style: Object.assign(ghostBtn(), { width: 'auto', padding: '8px 12px', fontSize: '14px' }),
           }, `填 ${CARDIO_DEFAULT}`)),
         E('div', { style: { fontSize: '12px', color: TK.ink62, marginTop: '8px', lineHeight: '1.6' } }, '填機台顯示的數字'),
