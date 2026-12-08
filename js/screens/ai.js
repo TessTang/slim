@@ -77,7 +77,7 @@ const CSS = `
 .ai-note { font-size:13px; color:var(--ink-70); line-height:1.75; margin-top:8px; }
 .ai-bad { border-left:3px solid var(--alert); padding:10px 12px; margin-top:10px;
   background:var(--card); }
-.ai-bad-h { font-size:14px; font-weight:700; color:var(--alert); }
+.ai-bad-h { font-size:14px; font-weight:700; color:var(--alert-ink); }
 .ai-bad ul { margin:7px 0 0; padding-left:20px; }
 .ai-bad li { font-size:13.5px; line-height:1.8; color:var(--ink); }
 .ai-ok { border-left:3px solid var(--accent); padding:10px 12px; margin-top:10px;

@@ -137,7 +137,7 @@ export default {
           which: 'kcal', divider: true, cap: '熱量', tone: TK.accentInk,
           big: n0(totals.kcal), small: `/ ${n0(ceil.ceiling)}`, limitTestid: 'kcal-ceiling',
           note: left >= 0 ? `還可以吃 ${n0(left)} kcal` : `已超出上限 ${n0(-left)} kcal`,
-          noteTone: left >= 0 ? TK.ink70 : TK.alert,
+          noteTone: left >= 0 ? TK.ink70 : TK.alertInk,
         }),
         cell({
           which: 'protein', divider: false, cap: '蛋白', tone: TK.ink,
@@ -354,7 +354,7 @@ export default {
         if (armedHere === on) return;
         armedHere = on;
         row.style.background = on ? TK.alertSoft : 'transparent';
-        nameTd.style.color = on ? TK.alert : '';
+        nameTd.style.color = on ? TK.alertInk : '';
         nameTd.style.fontWeight = on ? '700' : '';
         nameText.textContent = on ? '放開以刪除' : item.name;
       };
@@ -442,7 +442,7 @@ export default {
             unit: unitWord(item),
             onChange: recalc,
           })
-        : E('div', { style: { fontSize: '14px', color: TK.alert } }, '這一筆無法改份量。');
+        : E('div', { style: { fontSize: '14px', color: TK.alertInk } }, '這一筆無法改份量。');
 
       const body = E('div', {},
         E('div', { style: { fontSize: '13px', color: TK.ink62, marginBottom: '8px' } },

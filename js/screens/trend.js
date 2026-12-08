@@ -290,6 +290,9 @@ function barChart({ dates, values, limits, limitLabel, unit }) {
   return wrap;
 }
 
+// keys 的每一項：{ swatch 色塊顏色, label, dash, dot, pair, block }。
+// 欄位叫 swatch 不叫 color，是為了跟「文字顏色」分開——tests.html §13 會掃原始碼裡
+// 有沒有人拿 --accent / --alert 當文字顏色，欄位叫 color 會讓那條掃描分不出來。
 function legend(keys) {
   return E('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '14px', padding: '10px 0 0' } },
     ...keys.map((k) => {
@@ -298,13 +301,13 @@ function legend(keys) {
         k.block ? { width: '12px', height: '12px', borderRadius: '3px' } : null,
         k.dot ? { width: '9px', height: '9px', borderRadius: '50%', opacity: '0.55', marginLeft: '-4px' } : null,
         (k.dash && k.dash !== 'none' && !k.dot && !k.block)
-          ? { background: 'none', borderTop: `3px dashed ${k.color}` }
-          : { background: k.color });
+          ? { background: 'none', borderTop: `3px dashed ${k.swatch}` }
+          : { background: k.swatch });
       const marks = [E('span', { style: swatchStyle })];
       if (k.pair) {
         marks.push(E('span', {
           style: Object.assign({}, base, {
-            width: '9px', height: '9px', borderRadius: '50%', opacity: '0.55', marginLeft: '-4px', background: k.color,
+            width: '9px', height: '9px', borderRadius: '50%', opacity: '0.55', marginLeft: '-4px', background: k.swatch,
           }),
         }));
       }
@@ -399,7 +402,7 @@ export default {
       const keys = [];
       used.forEach((s) => {
         keys.push({
-          color: s.color,
+          swatch: s.color,
           dash: (SERIES_STYLE[s.key] || {}).dash || 'none',
           label: s.label + (s.hasLine ? ' · 均線與原始點' : ' · 只有原始點'),
           dot: !s.hasLine,
@@ -469,8 +472,8 @@ export default {
       });
       box.appendChild(chart);
       box.appendChild(legend([
-        { color: SERIES_COLOR.gym, label: kind === 'kcal' ? '當日攝取' : '當日蛋白', block: true },
-        { color: TK.alert, label: kind === 'kcal' ? '超過上限的那天' : '超過目標的那天', block: true },
+        { swatch: SERIES_COLOR.gym, label: kind === 'kcal' ? '當日攝取' : '當日蛋白', block: true },
+        { swatch: TK.alert, label: kind === 'kcal' ? '超過上限的那天' : '超過目標的那天', block: true },
       ]));
       box.appendChild(E('p', { style: { fontSize: '13px', color: TK.ink62 } }, '有紀錄 ' + logged + ' 天 · ' +
         (kind === 'kcal' ? '超過上限 ' + chart.dataset.overDays + ' 天' : '達標 ' + chart.dataset.overDays + ' 天')));
