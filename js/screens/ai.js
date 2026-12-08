@@ -2,7 +2,8 @@
 // 照片永遠不經過這裡：App 只產生文字提示詞，照片由 Tess 自己拖進 AI 網頁。
 import { MEALS } from '../schema.js';
 import { el, clear, toast } from '../ui.js';
-import { dayTotals, addDays, measuredTdee } from '../nutrition.js';
+import { dayTotals, addDays, measuredTdee, kcalCeiling } from '../nutrition.js';
+import { renderDailyReport, ensureReportFont } from '../report-image.js';
 import {
   buildPhotoPrompt, buildReportPrompt,
   parseAiReply, coerceEnvelope, validatePayload, payloadToDayItems,
@@ -31,9 +32,10 @@ const CSS = `
 .ai-h1 { font-size:19px; font-weight:700; letter-spacing:.5px; }
 .ai-sub { font-size:13px; color:var(--ink-70); margin-top:2px; }
 .ai-sec { font-size:13px; font-weight:700; color:var(--ink-70); letter-spacing:2px;
-  padding:14px 18px 8px; margin-top:14px; border-top:1px solid var(--line-strong); }
-.ai-sec-1 { margin-top:0; border-top:0; }
-.ai-pad { padding:0 18px; }
+  padding:16px 22px 2px; margin-top:0; border-top:0; }
+.ai-sec-1 { padding-top:2px; }
+.ai-pad { background:var(--card); border-radius:var(--r-card); margin:12px 18px;
+  padding:14px 16px; }
 .ai-row { display:flex; gap:10px; margin-top:10px; }
 .ai-row > * { flex:1; min-width:0; }
 .ai-lab { display:block; font-size:12px; font-weight:700; color:var(--ink-70);
@@ -42,28 +44,36 @@ const CSS = `
 .ai-lab-row .ai-lab { margin-bottom:5px; }
 .ai-next { font-size:13.5px; line-height:1.7; color:var(--ink); border-left:3px solid var(--accent);
   background:var(--card); padding:9px 12px; margin-top:12px; }
-.ai-in, .ai-ta, .ai-sel { width:100%; background:var(--card); color:var(--ink);
-  border:1px solid var(--line-strong); font-family:inherit; font-size:15px; padding:10px 11px;
-  border-radius:0; -webkit-appearance:none; appearance:none; }
+.ai-in, .ai-ta, .ai-sel { width:100%; background:var(--card-sunk); color:var(--ink);
+  border:0; font-family:inherit; font-size:15px; padding:10px 12px;
+  border-radius:var(--r-btn); box-shadow:inset 0 3px 6px rgba(31,45,61,.16);
+  -webkit-appearance:none; appearance:none; }
 .ai-ta { min-height:76px; line-height:1.7; resize:vertical; }
 .ai-in:focus, .ai-ta:focus, .ai-sel:focus { outline:2px solid var(--accent-ink); outline-offset:-1px; }
-.ai-seg { display:flex; margin-top:2px; }
-.ai-seg button { flex:1; background:transparent; color:var(--ink-70); border:1px solid var(--line-strong);
-  border-right:0; font-family:inherit; font-size:14px; font-weight:700; padding:11px 0;
-  letter-spacing:1px; cursor:pointer; }
-.ai-seg button:last-child { border-right:1px solid var(--line-strong); }
-.ai-seg button[aria-pressed="true"] { background:var(--ink); color:var(--paper); border-color:var(--ink); }
-.ai-btn, .ai-btn-s { display:block; width:100%; border:1px solid var(--ink);
-  background:transparent; color:var(--ink); font-family:inherit; font-size:15px;
-  font-weight:700; padding:13px 0; letter-spacing:1px; cursor:pointer; border-radius:0; }
+.ai-seg { display:flex; gap:10px; margin-top:2px; }
+.ai-seg button { flex:1; background:var(--card); color:var(--ink-70); border:0;
+  border-radius:var(--r-btn); font-family:inherit; font-size:14px; font-weight:700; padding:11px 0;
+  letter-spacing:1px; cursor:pointer; box-shadow:var(--lift);
+  transition:transform .06s ease, box-shadow .06s ease; }
+.ai-seg button:active:not(:disabled) { transform:translateY(3px); box-shadow:var(--lift-press); }
+.ai-seg button[aria-pressed="true"] { background:var(--ink); color:var(--paper); }
+.ai-btn, .ai-btn-s { display:block; width:100%; border:0; border-radius:var(--r-btn);
+  background:var(--card); color:var(--ink); font-family:inherit; font-size:15px;
+  font-weight:700; padding:13px 0; letter-spacing:1px; cursor:pointer;
+  box-shadow:var(--lift); transition:transform .06s ease, box-shadow .06s ease; }
 .ai-btn-s { background:var(--ink); color:var(--paper); }
-.ai-btn:disabled, .ai-btn-s:disabled { opacity:.45; cursor:default; }
-.ai-mini { background:transparent; border:1px solid var(--line-strong); color:var(--ink-70);
-  font-family:inherit; font-size:12px; font-weight:700; padding:6px 10px; cursor:pointer;
-  letter-spacing:1px; border-radius:0; }
+.ai-btn:active:not(:disabled), .ai-btn-s:active:not(:disabled) {
+  transform:translateY(3px); box-shadow:var(--lift-press); }
+.ai-btn:disabled, .ai-btn-s:disabled { opacity:.45; cursor:default; box-shadow:none; }
+.ai-mini { background:var(--card); border:0; border-radius:var(--r-btn); color:var(--ink-70);
+  font-family:inherit; font-size:12px; font-weight:700; padding:6px 12px; cursor:pointer;
+  letter-spacing:1px; box-shadow:var(--lift); transition:transform .06s ease, box-shadow .06s ease; }
+.ai-mini:active:not(:disabled) { transform:translateY(3px); box-shadow:var(--lift-press); }
 .ai-pre { font-family:var(--font-mono); font-size:12.5px;
   line-height:1.75; color:var(--ink-70); white-space:pre-wrap; word-break:break-word;
-  border:1px solid var(--line-strong); padding:12px; max-height:170px; overflow:auto; margin-top:10px; }
+  background:var(--card-sunk); border:0; border-radius:var(--r-btn);
+  box-shadow:inset 0 3px 6px rgba(31,45,61,.16);
+  padding:12px; max-height:170px; overflow:auto; margin-top:10px; }
 .ai-note { font-size:13px; color:var(--ink-70); line-height:1.75; margin-top:8px; }
 .ai-bad { border-left:3px solid var(--alert); padding:10px 12px; margin-top:10px;
   background:var(--card); }
@@ -93,6 +103,26 @@ const CSS = `
 .ai-acts { display:flex; gap:10px; margin-top:14px; }
 .ai-acts > * { flex:1; }
 .ai-cap { font-size:12px; color:var(--ink-70); letter-spacing:1px; margin-top:12px; }
+.ai-tabs { display:flex; gap:10px; padding:12px 18px 0; }
+.ai-tabs button { flex:1; background:var(--card); color:var(--ink-70);
+  border:1px solid var(--line-strong); font-family:inherit; font-size:15px; font-weight:700;
+  padding:12px 0; letter-spacing:1px; cursor:pointer; border-radius:var(--r-btn); }
+.ai-tabs button[aria-pressed="true"] { background:var(--ink); color:var(--paper); border-color:var(--ink); }
+.ai-pick { display:block; width:100%; text-align:center; background:var(--card); color:var(--ink);
+  border:1px dashed var(--line-strong); border-radius:var(--r-btn); font-size:15px; font-weight:700;
+  padding:16px 0; letter-spacing:1px; cursor:pointer; margin-top:10px; }
+.ai-thumbs { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+.ai-thumb { position:relative; aspect-ratio:1/1; border-radius:12px; overflow:hidden;
+  background:var(--card-sunk); }
+.ai-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.ai-thumb button { position:absolute; top:4px; right:4px; width:26px; height:26px; border:0;
+  border-radius:999px; background:var(--ink); color:var(--paper); font-family:inherit;
+  font-size:14px; font-weight:700; line-height:26px; padding:0; cursor:pointer; }
+.ai-sheet { width:100%; display:block; margin-top:12px; border-radius:var(--r-card);
+  box-shadow:0 8px 14px rgba(31,45,61,.14); }
+.ai-dl { display:block; width:100%; text-align:center; text-decoration:none;
+  background:var(--accent-deep); color:#fff; border-radius:var(--r-btn); font-size:15px;
+  font-weight:700; padding:14px 0; letter-spacing:1px; margin-top:12px; }
 .ai-mt3 { margin-top:3px; }
 .ai-mt10 { margin-top:10px; }
 .ai-mt12 { margin-top:12px; }
@@ -115,6 +145,10 @@ export default {
     ensureCss();
 
     const st = {
+      tab: 'estimate',   // estimate = 估算（原本的三段）／image = 產出圖片
+      photos: [],        // { file, url } — 只在記憶體裡，不上傳、不寫資料庫
+      sheetUrl: '',
+      drawing: false,
       mode: 'photo',
       meal: ctx.params && ctx.params.meal ? ctx.params.meal : mealForNow(),
       date: ctx.date,
@@ -259,9 +293,170 @@ export default {
         el('div', { class: 'ai-h1' }, 'AI 橋接'),
         el('div', { class: 'ai-sub' }, '沒有後端，走剪貼簿。照片留在你手機裡，不會上傳、不會存進資料庫。'),
       ));
+      root.appendChild(el('div', { class: 'ai-tabs' },
+        tabBtn('estimate', '估算'),
+        tabBtn('image', '產出圖片'),
+      ));
+      if (st.tab === 'image') {
+        root.appendChild(sectionImage());
+        return;
+      }
       root.appendChild(sectionGenerate());
       root.appendChild(sectionPaste());
       root.appendChild(sectionDiff());
+    }
+
+    function tabBtn(tab, label) {
+      return el('button', {
+        type: 'button',
+        id: 'ai-tab-' + tab,
+        'aria-pressed': st.tab === tab ? 'true' : 'false',
+        onclick: () => { if (st.tab !== tab) { st.tab = tab; render(); } },
+      }, label);
+    }
+
+    /* ---------- 產出圖片：程式自己畫，照片不離開這台裝置 ---------- */
+
+    const MAX_PHOTOS = 6;
+
+    function dropSheet() {
+      if (st.sheetUrl) URL.revokeObjectURL(st.sheetUrl);
+      st.sheetUrl = '';
+    }
+
+    function addPhotos(files) {
+      const room = MAX_PHOTOS - st.photos.length;
+      if (room <= 0) {
+        toast(`最多 ${MAX_PHOTOS} 張，先刪掉一張再加。`, 'alert');
+        return;
+      }
+      const picked = Array.from(files).filter(f => f && f.type.startsWith('image/'));
+      if (!picked.length) return;
+      for (const file of picked.slice(0, room)) {
+        st.photos.push({ file, url: URL.createObjectURL(file) });
+      }
+      if (picked.length > room) toast(`只收了前 ${room} 張，上限 ${MAX_PHOTOS} 張。`, 'info');
+      dropSheet();
+      render();
+    }
+
+    function removePhoto(i) {
+      const hit = st.photos[i];
+      if (!hit) return;
+      URL.revokeObjectURL(hit.url);
+      st.photos.splice(i, 1);
+      dropSheet();
+      render();
+    }
+
+    function loadImage(url) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('這張照片讀不開'));
+        img.src = url;
+      });
+    }
+
+    async function weightTextOf(date) {
+      try {
+        const metrics = await ctx.store.listMetrics(date, date);
+        const hit = (metrics || []).filter(m => Number.isFinite(m.weightKg)).pop();
+        return hit ? `${n1(hit.weightKg)} kg` : '';
+      } catch (err) {
+        return '';
+      }
+    }
+
+    async function drawSheet() {
+      if (st.drawing) return;
+      st.drawing = true;
+      render();
+      try {
+        const { day, totals } = await loadDay(st.date);
+        const [imgs, weightText] = await Promise.all([
+          Promise.all(st.photos.map(p => loadImage(p.url))),
+          weightTextOf(st.date),
+        ]);
+        const data = {
+          date: st.date, profile: ctx.profile, day, totals,
+          ceiling: kcalCeiling(ctx.profile, day), photos: imgs, weightText,
+        };
+        await ensureReportFont(data);
+        const canvas = renderDailyReport(data);
+        const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+        if (!blob) throw new Error('圖片產生失敗');
+        dropSheet();
+        st.sheetUrl = URL.createObjectURL(blob);
+        toast('圖片好了，按下面的下載存檔。', 'info');
+      } catch (err) {
+        toast(`圖片畫不出來：${err && err.message ? err.message : err}`, 'alert');
+      } finally {
+        st.drawing = false;
+        render();
+      }
+    }
+
+    function sectionImage() {
+      const wrap = el('div', {});
+      wrap.appendChild(el('div', { class: 'ai-sec ai-sec-1' }, '一 · 日期與照片'));
+      const pad = el('div', { class: 'ai-pad' });
+
+      pad.appendChild(el('div', { class: 'ai-row' },
+        el('label', {}, el('span', { class: 'ai-lab' }, '哪一天'),
+          on(el('input', { class: 'ai-in', id: 'ai-img-date', type: 'date', value: st.date }),
+            'change', e => {
+              if (!e.target.value) return;
+              st.date = e.target.value;
+              dropSheet();
+              render();
+            })),
+      ));
+
+      const file = on(el('input', {
+        id: 'ai-img-file', type: 'file', accept: 'image/*', multiple: true,
+        style: { display: 'none' },
+      }), 'change', e => {
+        addPhotos(e.target.files || []);
+        e.target.value = '';
+      });
+      pad.appendChild(file);
+      pad.appendChild(el('button', {
+        class: 'ai-pick', id: 'ai-img-pick', type: 'button',
+        onclick: () => file.click(),
+      }, st.photos.length ? `再加照片（${st.photos.length}/${MAX_PHOTOS}）` : `選今天的照片（最多 ${MAX_PHOTOS} 張）`));
+
+      if (st.photos.length) {
+        pad.appendChild(el('div', { class: 'ai-thumbs', id: 'ai-img-thumbs' },
+          ...st.photos.map((p, i) => el('div', { class: 'ai-thumb' },
+            el('img', { src: p.url, alt: `照片 ${i + 1}` }),
+            el('button', {
+              type: 'button', 'aria-label': `刪掉照片 ${i + 1}`,
+              onclick: () => removePhoto(i),
+            }, '×')))));
+      }
+
+      pad.appendChild(el('div', { class: 'ai-note' },
+        '照片只在這台裝置的記憶體裡：不上傳、不寫進資料庫，產出的圖也只存在你按下載的地方。'));
+
+      pad.appendChild(el('div', { class: 'ai-mt14' },
+        el('button', {
+          class: 'ai-btn-s', id: 'ai-img-go', type: 'button',
+          disabled: st.drawing, onclick: drawSheet,
+        }, st.drawing ? '正在畫…' : '產生今日紀錄圖')));
+
+      if (st.sheetUrl) {
+        pad.appendChild(el('img', { class: 'ai-sheet', id: 'ai-img-out', src: st.sheetUrl, alt: '今日紀錄圖' }));
+        pad.appendChild(el('a', {
+          class: 'ai-dl', id: 'ai-img-dl', href: st.sheetUrl,
+          download: `slim-${st.date}.png`,
+        }, '下載這張圖'));
+        pad.appendChild(el('div', { class: 'ai-cap' },
+          '手機要存到相簿：長按上面那張圖 → 儲存圖片。'));
+      }
+
+      wrap.appendChild(pad);
+      return wrap;
     }
 
     function sectionGenerate() {
@@ -466,7 +661,13 @@ export default {
     }
 
     render();
-    return () => { clear(root); };
+    // 離開畫面就把照片與圖的 blob URL 全部釋放——不留任何照片在記憶體裡。
+    return () => {
+      for (const p of st.photos) URL.revokeObjectURL(p.url);
+      st.photos = [];
+      dropSheet();
+      clear(root);
+    };
   },
 };
 

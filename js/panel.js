@@ -228,7 +228,13 @@ export function openPanel(ctx) {
   }
   document.addEventListener('keydown', onKey);
 
-  const sec = (title, note, ...kids) => el('section', { class: 'panel-sec' },
+  const sec = (title, note, ...kids) => el('section', {
+    class: 'panel-sec',
+    style: {
+      background: 'var(--card)', borderRadius: 'var(--r-card)',
+      margin: '12px 0', padding: '14px 16px', borderTop: 'none',
+    },
+  },
     el('h3', null, title),
     note ? el('p', { class: 'panel-note' }, note) : null,
     ...kids);
@@ -501,6 +507,10 @@ export function openPanel(ctx) {
           class: 'mono', value: draft[f.key],
           dataset: { testid: `goal-${f.key}` },
           oninput: (ev) => { draft[f.key] = ev.target.value; },
+          style: {
+            background: 'var(--card-sunk)', border: '0', borderRadius: 'var(--r-btn)',
+            boxShadow: 'inset 0 3px 6px rgba(31,45,61,.16)', padding: '6px 10px',
+          },
         }),
         el('span', { class: 'panel-unit' }, f.unit))));
 
@@ -530,7 +540,13 @@ export function openPanel(ctx) {
   function render() {
     clear(root);
     root.appendChild(el('div', { class: 'panel-scrim', onclick: close }));
-    root.appendChild(el('div', { class: 'panel-sheet' },
+    root.appendChild(el('div', {
+      class: 'panel-sheet',
+      style: {
+        borderRadius: '24px 24px 0 0', borderTop: 'none',
+        boxShadow: '0 -8px 20px rgba(31,45,61,.18)',
+      },
+    },
       el('div', { class: 'panel-head' },
         el('div', null,
           el('strong', null, '資料與設定'),
@@ -538,6 +554,10 @@ export function openPanel(ctx) {
         el('button', {
           type: 'button', class: 'panel-x', 'aria-label': '關閉',
           dataset: { testid: 'panel-close' }, onclick: close,
+          style: {
+            border: 'none', borderRadius: 'var(--r-btn)',
+            background: 'transparent', boxShadow: 'none',
+          },
         }, '關閉')),
       el('div', { class: 'panel-body' },
         modeSection(),

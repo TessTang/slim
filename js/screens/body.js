@@ -1,62 +1,9 @@
 import { el, clear, fmt, toast } from '../ui.js';
 import { SOURCES } from '../schema.js';
+import { TK, SANS, MONO } from '../tokens.js';
+import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
 
-const STYLE_ID = 'slim-body-style';
-
-const CSS = `
-.sb { color: var(--ink); background: var(--paper); font-family: var(--font-sans); }
-.sb-head { padding: 10px 18px 12px; border-bottom: 1px solid var(--line); }
-.sb-h1 { font-size: 19px; font-weight: 700; letter-spacing: 0.5px; }
-.sb-sub { font-size: 13px; color: var(--ink-70); margin-top: 2px; }
-.sb-pad { padding: 0 18px; }
-.sb-tabs { display: flex; }
-.sb-tab { flex: 1; padding: 11px 14px; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--line); color: var(--ink-70); font-family: inherit; cursor: pointer; }
-.sb-tab + .sb-tab { border-left: 1px solid var(--line); }
-.sb-tab[aria-selected="true"] { background: var(--card); color: var(--ink); border-bottom: 3px solid var(--ink); }
-.sb-tab-t { display: block; font-size: 14px; font-weight: 400; line-height: 1.4; }
-.sb-tab[aria-selected="true"] .sb-tab-t { font-weight: 700; }
-.sb-tab-s { display: block; font-size: 12px; color: var(--ink-62); margin-top: 2px; font-variant-numeric: tabular-nums; }
-.sb-alert { margin: 0; padding: 13px 18px; background: var(--alert-soft); border-top: 3px solid var(--alert); border-bottom: 1px solid var(--alert); }
-.sb-alert-t { font-size: 15px; font-weight: 700; color: var(--alert-ink); }
-.sb-alert-b { font-size: 14px; line-height: 1.75; color: var(--ink); margin-top: 4px; }
-.sb-table { width: 100%; border-collapse: collapse; }
-.sb-table th { font-size: 12px; font-weight: 500; color: var(--ink-62); text-align: left; padding: 7px 0; border-bottom: 1px solid var(--line-strong); letter-spacing: 1px; }
-.sb-table td { font-size: 14px; padding: 9px 0; border-bottom: 1px solid var(--line-faint); }
-.sb-r { text-align: right; }
-.sb-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sb-range { color: var(--ink-62); font-size: 13px; }
-.sb-st { font-size: 13px; }
-.sb-st-ok { color: var(--ink-62); }
-.sb-st-warn { color: var(--accent-ink); font-weight: 700; }
-.sb-st-alert { color: var(--alert-ink); font-weight: 700; }
-.sb-st-mute { color: var(--line-strong); }
-.sb-note { font-size: 14px; line-height: 1.8; color: var(--ink-70); }
-.sb-lead { border-top: 2px solid var(--ink); margin-top: 14px; padding-top: 12px; }
-.sb-sec { font-size: 13px; font-weight: 700; color: var(--ink-70); letter-spacing: 2px; padding: 18px 0 8px; }
-.sb-btn, .sb-btn-solid { display: block; width: 100%; border: 1px solid var(--ink); font-family: inherit; font-size: 15px; font-weight: 700; padding: 13px 0; letter-spacing: 1px; cursor: pointer; }
-.sb-btn { background: transparent; color: var(--ink); }
-.sb-btn-solid { background: var(--ink); color: var(--paper); }
-.sb-actions { padding: 16px 0 26px; display: grid; gap: 10px; }
-.sb-form { border-top: 3px solid var(--ink); background: var(--card); padding: 14px 18px 22px; }
-.sb-form-h { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
-.sb-form-t { font-size: 17px; font-weight: 700; letter-spacing: 1px; }
-.sb-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.sb-row label { font-size: 14px; }
-.sb-row .sb-unit { font-size: 13px; color: var(--ink-62); width: 34px; }
-.sb-in { width: 104px; background: transparent; border: 0; border-bottom: 1px solid var(--line-strong); color: var(--ink); font-family: var(--font-mono); font-size: 15px; text-align: right; padding: 5px 2px; }
-.sb-in:focus { outline: 2px solid var(--ink); outline-offset: 2px; }
-.sb-sel { background: var(--paper); color: var(--ink); border: 1px solid var(--line-strong); font-family: inherit; font-size: 14px; padding: 7px 8px; }
-.sb-foot { font-size: 13px; color: var(--ink-62); padding: 8px 0 0; line-height: 1.7; }
-.sb-hint { font-size: 13px; line-height: 1.7; color: var(--ink-70); margin: 10px 0 0; }
-`;
-
-function ensureStyle() {
-  if (document.getElementById(STYLE_ID)) return;
-  const s = document.createElement('style');
-  s.id = STYLE_ID;
-  s.textContent = CSS;
-  document.head.appendChild(s);
-}
+const E = el;
 
 const r1 = (n) => Math.round(n * 10) / 10;
 
@@ -187,13 +134,46 @@ function valueCell(v, unit, dec) {
   return n + (unit ? ' ' + unit : '');
 }
 
+// 狀態 pill 的配色：ok 用卡片裡那層凹面、warn/alert 用對應的字色淡底、mute 用最淡的墨。
+const STATUS_TONE = {
+  ok: { bg: TK.cardSunk, fg: TK.ink70 },
+  warn: { bg: TK.accentSoft, fg: TK.accentInk },
+  alert: { bg: TK.alertSoft, fg: TK.alertInk },
+  mute: { bg: TK.cardSunk, fg: TK.ink40 },
+};
+
+function statusPill(st) {
+  const tone = STATUS_TONE[st.tone] || STATUS_TONE.mute;
+  // 膠囊只留給「短、而且要被看見」的狀態。長句子塞進膠囊會折行，
+  // 「—」包一層灰膠囊則比它要傳達的訊息重——兩種都改成純文字。
+  const plain = st.tone === 'mute' || String(st.text).length > 6;
+  if (plain) {
+    return E('span', { style: { color: tone.fg, fontSize: '13px', fontWeight: '700' } }, st.text);
+  }
+  return E('span', { style: pill({ background: tone.bg, color: tone.fg }) }, st.text);
+}
+
+function th(text, align) {
+  return E('th', {
+    style: {
+      fontSize: '12px', fontWeight: '500', color: TK.ink62, textAlign: align || 'left',
+      padding: '7px 0', borderBottom: `1px solid ${TK.lineStrong}`, letterSpacing: '1px',
+    },
+  }, text);
+}
+
+function td(content, align, extra, props) {
+  const style = Object.assign(
+    { fontSize: '14px', padding: '9px 0', borderBottom: `1px solid ${TK.lineFaint}`, textAlign: align || 'left' },
+    extra || {});
+  return E('td', Object.assign({ style }, props || {}), content);
+}
+
 export default {
   id: 'body',
   label: '身體',
 
   async mount(container, ctx) {
-    ensureStyle();
-
     const state = {
       source: 'gym',
       formOpen: false,
@@ -246,19 +226,33 @@ export default {
     }
 
     function machineTabs() {
-      return el('div', { class: 'sb-tabs', role: 'tablist' },
+      return E('div', { role: 'tablist', style: card({ display: 'flex', padding: '6px', gap: '6px' }) },
         ...['gym', 'home'].map((id) => {
           const latest = latestOf(id);
           const count = seriesOf(id).length;
-          return el('button', {
-            class: 'sb-tab',
+          const selected = id === state.source;
+          return E('button', {
+            type: 'button',
             role: 'tab',
-            'aria-selected': String(id === state.source),
+            'aria-selected': String(selected),
             dataset: { machine: id },
             onclick: () => { state.source = id; render(); },
+            style: {
+              flex: '1', border: '0', borderRadius: '14px', fontFamily: SANS, cursor: 'pointer',
+              textAlign: 'left', padding: '10px 12px',
+              background: selected ? TK.cardSunk : 'transparent',
+              boxShadow: selected ? SUNK : 'none',
+            },
           },
-            el('span', { class: 'sb-tab-t' }, SOURCES[id]),
-            el('span', { class: 'sb-tab-s' }, latest ? latest.date + ' · 共 ' + count + ' 筆' : '尚無資料'));
+            E('span', {
+              style: pill({
+                background: selected ? TK.ink : TK.onBoard,
+                color: selected ? TK.paper : TK.ink,
+              }),
+            }, SOURCES[id]),
+            E('span', {
+              style: { display: 'block', fontSize: '12px', color: TK.ink62, marginTop: '6px', fontFamily: MONO },
+            }, latest ? latest.date + ' · 共 ' + count + ' 筆' : '尚無資料'));
         }));
     }
 
@@ -268,32 +262,32 @@ export default {
       const drop = gym || home;
       if (!drop) return null;
       const where = gym ? SOURCES.gym : SOURCES.home;
-      return el('div', { class: 'sb-alert', dataset: { muscleAlert: '1' }, role: 'alert' },
-        el('div', { class: 'sb-alert-t' }, '肌肉量下降 ' + drop.delta + ' kg'),
-        el('div', { class: 'sb-alert-b' },
+      return E('div', {
+        dataset: { muscleAlert: '1' }, role: 'alert',
+        style: card({ background: TK.alertSoft, borderLeft: `4px solid ${TK.alert}`, padding: '13px 16px' }),
+      },
+        E('div', { style: { fontSize: '15px', fontWeight: '700', color: TK.alertInk } }, '肌肉量下降 ' + drop.delta + ' kg'),
+        E('div', { style: { fontSize: '14px', lineHeight: '1.75', color: TK.ink, marginTop: '4px' } },
           where + '：' + drop.from.date + ' ' + kg(drop.from.muscleKg) + ' → ' + drop.to.date + ' ' + kg(drop.to.muscleKg) +
           '。不管體重掉得多漂亮，先把熱量拉回去、蛋白吃滿 ' + (ctx.profile.proteinTargetG || 99) + ' g。要減的是脂肪，肌肉一公斤都不能掉。'));
     }
 
     function metricTable(rows, metric) {
-      return el('table', { class: 'sb-table' },
-        el('thead', {},
-          el('tr', {},
-            el('th', {}, '項目'),
-            el('th', { class: 'sb-r' }, '實測'),
-            el('th', { class: 'sb-r' }, '理想'),
-            el('th', { class: 'sb-r' }, '狀態'))),
-        el('tbody', {},
-          ...rows.map((row) => {
-            const v = metric ? row.get(metric, ctx.profile) : null;
-            const st = row.status ? row.status(v, ctx.profile)
-              : row.spec ? statusOf(v, row.spec) : { text: '—', tone: 'mute' };
-            return el('tr', { dataset: { metricRow: row.label } },
-              el('td', {}, row.label),
-              el('td', { class: 'sb-r sb-num' }, valueCell(v, row.unit, row.dec)),
-              el('td', { class: 'sb-r sb-num sb-range' }, row.ideal ? row.ideal(ctx.profile) : rangeText(row.spec)),
-              el('td', { class: 'sb-r sb-st sb-st-' + st.tone, dataset: { status: row.label } }, st.text));
-          })));
+      return E('div', { style: card({ padding: '4px 14px 10px' }) },
+        E('table', { style: { width: '100%', borderCollapse: 'collapse' } },
+          E('thead', {}, E('tr', {},
+            th('項目'), th('實測', 'right'), th('理想', 'right'), th('狀態', 'right'))),
+          E('tbody', {},
+            ...rows.map((row) => {
+              const v = metric ? row.get(metric, ctx.profile) : null;
+              const st = row.status ? row.status(v, ctx.profile)
+                : row.spec ? statusOf(v, row.spec) : { text: '—', tone: 'mute' };
+              return E('tr', { dataset: { metricRow: row.label } },
+                td(row.label),
+                td(valueCell(v, row.unit, row.dec), 'right', { fontFamily: MONO }),
+                td(row.ideal ? row.ideal(ctx.profile) : rangeText(row.spec), 'right', { fontFamily: MONO, color: TK.ink62, fontSize: '13px' }),
+                td(statusPill(st), 'right', {}, { dataset: { status: row.label } }));
+            }))));
     }
 
     function girthBlock(metric) {
@@ -301,27 +295,35 @@ export default {
       const hip = metric ? metric.hipCm : null;
       const whr = waist != null && hip ? (waist / hip).toFixed(2) : null;
       const whtr = waist != null && ctx.profile.heightCm ? (waist / ctx.profile.heightCm).toFixed(2) : null;
-      return el('div', {},
-        el('div', { class: 'sb-sec' }, '圍度'),
-        el('table', { class: 'sb-table' },
-          el('tbody', {},
-            ...GIRTHS.map((g) => el('tr', {},
-              el('td', {}, g.label),
-              el('td', { class: 'sb-r sb-num' }, metric && metric[g.key] != null ? metric[g.key].toFixed(1) + ' cm' : '待量'))),
-            el('tr', {},
-              el('td', {}, '腰臀比 · 腰圍 ÷ 臀圍'),
-              el('td', { class: 'sb-r sb-num', dataset: { derived: 'whr' } }, whr == null ? '需要腰圍與臀圍' : whr)),
-            el('tr', {},
-              el('td', {}, '腰高比 · 身高 ' + ctx.profile.heightCm + ' cm'),
-              el('td', { class: 'sb-r sb-num', dataset: { derived: 'whtr' } }, whtr == null ? '需要腰圍' : whtr)))));
+      return E('div', {},
+        E('div', { style: sectionLabelStyle() }, '圍度'),
+        E('div', { style: card({ padding: '4px 14px 10px' }) },
+          E('table', { style: { width: '100%', borderCollapse: 'collapse' } },
+            E('tbody', {},
+              ...GIRTHS.map((g) => E('tr', {},
+                td(g.label),
+                td(metric && metric[g.key] != null ? metric[g.key].toFixed(1) + ' cm' : '待量', 'right', { fontFamily: MONO }))),
+              E('tr', {},
+                td('腰臀比 · 腰圍 ÷ 臀圍'),
+                td(whr == null ? '需要腰圍與臀圍' : whr, 'right', { fontFamily: MONO }, { dataset: { derived: 'whr' } })),
+              E('tr', {},
+                td(ctx.profile.heightCm
+                  ? '腰高比 · 身高 ' + ctx.profile.heightCm + ' cm'
+                  : '腰高比 · 腰圍 ÷ 身高'),
+                td(whtr != null ? whtr : (ctx.profile.heightCm ? '需要腰圍' : '需要身高'),
+                  'right', { fontFamily: MONO }, { dataset: { derived: 'whtr' } }))))));
     }
 
     function field(f) {
-      return el('div', { class: 'sb-row' },
-        el('label', { for: 'sb-f-' + f.key }, f.label),
-        el('div', { style: 'display:flex;align-items:baseline;gap:6px' },
-          el('input', {
-            class: 'sb-in',
+      return E('div', {
+        style: {
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px',
+          padding: '8px 0', borderBottom: `1px solid ${TK.lineFaint}`,
+        },
+      },
+        E('label', { for: 'sb-f-' + f.key, style: { fontSize: '14px' } }, f.label),
+        E('div', { style: { display: 'flex', alignItems: 'baseline', gap: '6px' } },
+          E('input', {
             id: 'sb-f-' + f.key,
             type: 'number',
             step: String(f.step),
@@ -329,40 +331,56 @@ export default {
             placeholder: '留白不存',
             value: state.draft[f.key] || '',
             oninput: (e) => { state.draft[f.key] = e.target.value; },
+            style: sunkInput({ width: '104px', fontFamily: MONO, fontSize: '15px', textAlign: 'right', padding: '8px 10px' }),
           }),
-          el('span', { class: 'sb-unit' }, f.unit)));
+          E('span', { style: { fontSize: '13px', color: TK.ink62, width: '34px' } }, f.unit)));
     }
 
     function machineSelect() {
-      const sel = el('select', {
-        class: 'sb-sel', id: 'sb-f-src',
+      const sel = E('select', {
+        id: 'sb-f-src',
         onchange: async (e) => { state.formSource = e.target.value; await loadDraft(); render(); },
+        style: sunkInput({ fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
       },
-        ...['gym', 'home'].map((id) => el('option', { value: id }, SOURCES[id])));
+        ...['gym', 'home'].map((id) => E('option', { value: id }, SOURCES[id])));
       sel.value = state.formSource;
       return sel;
     }
 
+    function formRow(labelFor, labelText, controlEl) {
+      return E('div', {
+        style: {
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px',
+          padding: '8px 0', borderBottom: `1px solid ${TK.lineFaint}`,
+        },
+      },
+        E('label', { for: labelFor, style: { fontSize: '14px' } }, labelText),
+        controlEl);
+    }
+
     function formBlock() {
       const fields = (state.formSource === 'gym' ? GYM_FIELDS : HOME_FIELDS).concat(GIRTH_FIELDS);
-      return el('div', { class: 'sb-form', dataset: { form: '1' } },
-        el('div', { class: 'sb-form-h' },
-          el('div', { class: 'sb-form-t' }, '記一次量測'),
-          el('button', { class: 'sb-btn', style: 'width:auto;border:0;font-size:14px;font-weight:400;color:var(--ink-62)', onclick: () => { state.formOpen = false; render(); } }, '關閉')),
-        el('div', { class: 'sb-row' },
-          el('label', { for: 'sb-f-src' }, '機器'),
-          machineSelect()),
-        el('div', { class: 'sb-row' },
-          el('label', { for: 'sb-f-date' }, '日期'),
-          el('input', {
-            class: 'sb-sel', id: 'sb-f-date', type: 'date', max: ctx.date, value: state.formDate,
-            onchange: async (e) => { state.formDate = e.target.value || ctx.date; await loadDraft(); render(); },
-          })),
+      return E('div', { dataset: { form: '1' }, style: card() },
+        E('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '10px' } },
+          E('div', { style: { fontSize: '17px', fontWeight: '700', letterSpacing: '1px' } }, '記一次量測'),
+          E('button', {
+            type: 'button',
+            onclick: () => { state.formOpen = false; render(); },
+            style: ghostBtn({ width: 'auto', padding: '4px 10px', background: 'transparent', boxShadow: 'none', border: '0', color: TK.ink62, fontSize: '14px', fontWeight: '400' }),
+          }, '關閉')),
+        formRow('sb-f-src', '機器', machineSelect()),
+        formRow('sb-f-date', '日期', E('input', {
+          id: 'sb-f-date', type: 'date', max: ctx.date, value: state.formDate,
+          onchange: async (e) => { state.formDate = e.target.value || ctx.date; await loadDraft(); render(); },
+          style: sunkInput({ fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
+        })),
         ...fields.map(field),
-        el('p', { class: 'sb-hint' }, '留白的欄位不會寫入（存成 null），不會變成 0。日期可以往前選，補記過去的量測。'),
-        el('div', { class: 'sb-actions' },
-          el('button', {
-            class: 'sb-btn-solid', dataset: { save: '1' },
+        E('p', { style: { fontSize: '13px', lineHeight: '1.7', color: TK.ink70, margin: '10px 0 0' } },
+          '留白的欄位不會寫入（存成 null），不會變成 0。日期可以往前選，補記過去的量測。'),
+        E('div', { style: { marginTop: '16px' } },
+          E('button', {
+            type: 'button',
+            dataset: { save: '1' },
             onclick: async (e) => {
               e.target.disabled = true;
               await ctx.store.setMetric(parseDraft());
@@ -372,6 +390,7 @@ export default {
               render();
               toast('已存入 ' + SOURCES[state.formSource] + ' ' + state.formDate, 'ok');
             },
+            style: solidBtn(),
           }, '存檔')));
     }
 
@@ -387,26 +406,29 @@ export default {
         + (metric.muscleKg != null ? metric.muscleKg + ' kg 肌肉一公斤都不能動。' : '肌肉一公斤都不能動。');
     }
 
+    function note(text) {
+      return E('p', { style: { fontSize: '14px', lineHeight: '1.7', color: TK.ink70, margin: '10px 18px 0' } }, text);
+    }
+
     function gymBody(metric) {
       if (!metric) {
-        return el('div', { class: 'sb-pad', style: 'padding-top:18px' },
-          el('p', { class: 'sb-note' }, SOURCES.gym + ' 還沒有任何一筆。這台是大目標的基準，看絕對值；家裡那台的數值和它有系統性偏差，兩台分開存、分開看。'));
+        return E('div', {},
+          note(SOURCES.gym + ' 還沒有任何一筆。這台是大目標的基準，看絕對值；家裡那台的數值和它有系統性偏差，兩台分開存、分開看。'));
       }
-      return el('div', { class: 'sb-pad' },
-        el('p', { class: 'sb-note', style: 'padding:10px 0 2px' }, '量測日 ' + metric.date + ' · 這台看絕對值與目標達成'),
+      return E('div', {},
+        note('量測日 ' + metric.date + ' · 這台看絕對值與目標達成'),
         metricTable(GYM_ROWS, metric),
-        el('div', { class: 'sb-lead' },
-          el('p', { class: 'sb-note' }, verdictText(metric))),
+        E('div', { style: card({ marginTop: '12px' }) },
+          E('p', { style: { fontSize: '14px', lineHeight: '1.7', color: TK.ink70, margin: '0' } }, verdictText(metric))),
         girthBlock(metric));
     }
 
     function homeBody(metric) {
-      return el('div', { class: 'sb-pad' },
-        el('p', { class: 'sb-note', style: 'padding:12px 0 2px' },
-          '這台只看趨勢，不看絕對值。它和 ' + SOURCES.gym + ' 有系統性偏差，所以兩台分開存、圖上也是兩條獨立的線，數字不能互相比較，也不能拿來對第一階段目標。'),
+      return E('div', {},
+        note('這台只看趨勢，不看絕對值。它和 ' + SOURCES.gym + ' 有系統性偏差，所以兩台分開存、圖上也是兩條獨立的線，數字不能互相比較，也不能拿來對第一階段目標。'),
         metric
           ? metricTable(HOME_ROWS.map((r) => Object.assign({}, r, { spec: null })), metric)
-          : el('p', { class: 'sb-note', style: 'padding-top:10px' }, '還沒有任何一筆。'),
+          : note('還沒有任何一筆。'),
         girthBlock(metric));
     }
 
@@ -414,28 +436,36 @@ export default {
       clear(container);
       const metric = latestOf(state.source);
       const alertEl = alertBlock();
-      container.appendChild(el('section', { class: 'sb' },
-        el('div', { class: 'sb-head' },
-          el('div', { class: 'sb-h1' }, '身體'),
-          el('div', { class: 'sb-sub' }, '兩台機器分開存、分開看，數值不互通')),
-        machineTabs(),
-        alertEl || el('span', { style: 'display:none' }),
-        state.source === 'gym' ? gymBody(metric) : homeBody(metric),
-        state.formOpen
-          ? formBlock()
-          : el('div', { class: 'sb-pad' },
-            el('div', { class: 'sb-actions' },
-              el('button', {
-                class: 'sb-btn-solid', dataset: { openForm: '1' },
-                onclick: async () => {
-                  state.formOpen = true;
-                  state.formSource = state.source;
-                  state.formDate = ctx.date;
-                  await loadDraft();
-                  render();
-                },
-              }, '記一次量測'),
-              el('button', { class: 'sb-btn', onclick: () => ctx.navigate('trend', { metric: 'weight' }) }, '看趨勢圖')))));
+      const root = E('div', { style: { background: TK.paper, color: TK.ink, fontFamily: SANS, minHeight: '100%' } });
+      root.appendChild(E('div', { style: { padding: '10px 18px 12px', borderBottom: `1px solid ${TK.line}` } },
+        E('div', { style: { fontSize: '19px', fontWeight: '700', letterSpacing: '0.5px' } }, '身體'),
+        E('div', { style: { fontSize: '13px', color: TK.ink70, marginTop: '2px' } }, '兩台機器分開存、分開看，數值不互通')));
+      root.appendChild(machineTabs());
+      if (alertEl) root.appendChild(alertEl);
+      root.appendChild(state.source === 'gym' ? gymBody(metric) : homeBody(metric));
+      if (state.formOpen) {
+        root.appendChild(formBlock());
+      } else {
+        root.appendChild(E('div', { style: { padding: '16px 18px 30px', display: 'grid', gap: '10px' } },
+          E('button', {
+            type: 'button',
+            dataset: { openForm: '1' },
+            onclick: async () => {
+              state.formOpen = true;
+              state.formSource = state.source;
+              state.formDate = ctx.date;
+              await loadDraft();
+              render();
+            },
+            style: solidBtn(),
+          }, '記一次量測'),
+          E('button', {
+            type: 'button',
+            onclick: () => ctx.navigate('trend', { metric: 'weight' }),
+            style: ghostBtn(),
+          }, '看趨勢圖')));
+      }
+      container.appendChild(root);
     }
 
     await load();

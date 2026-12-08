@@ -7,47 +7,51 @@
 // 名字對不上，那些 var() 全部查不到、一路吃後面的 fallback。
 // 也就是說改 tokens.css 根本改不動那兩個畫面。所以收斂成這一份。
 //
-// 對比度規則（詳見 css/tokens.css 檔頭）：**accent 橘色只當面與條，不當字**；
-// 需要暖色的字一律用 accentInk。tests.html §13 會機械驗這件事。
+// 2026-12-08 第二次改版（配色一「檸檬藍」）：色值全部換過一輪，見 css/tokens.css 檔頭。
+// 對比度規則：**accent 藍 #3081D0 只當面與條，不當字**（對檸檬底只有 3.45:1）；
+// 需要藍色的字一律用 accentInk #1F5FA8（5.47:1）。白字只能壓在 accentDeep 上。
+// tests.html §13 會機械驗這件事。
 
 export const TK = {
   // 面
-  paper: '#EAECF0',
-  card: '#FFFFFF',
-  cardSunk: '#F2F3F6',
-  board: '#233D4D',
-  boardUp: '#2E4C5E',
+  paper: '#F4F27E',
+  card: '#FFFEF4',
+  cardSunk: '#EFEDCE',
+  board: '#1F2D3D',
+  boardUp: '#2C3F54',
 
   // 墨
-  ink: '#233D4D',
-  inkStrong: '#000000',
-  ink70: 'rgba(35,61,77,0.70)',
-  ink62: 'rgba(35,61,77,0.62)',
-  ink40: 'rgba(35,61,77,0.40)',
+  ink: '#1F2D3D',
+  inkStrong: '#0E1821',
+  ink70: 'rgba(31,45,61,0.76)',
+  ink62: 'rgba(31,45,61,0.68)',
+  ink40: 'rgba(31,45,61,0.42)',
 
   // 線
-  lineFaint: 'rgba(35,61,77,0.08)',
-  line: 'rgba(35,61,77,0.16)',
-  lineStrong: 'rgba(35,61,77,0.30)',
+  lineFaint: 'rgba(31,45,61,0.08)',
+  line: 'rgba(31,45,61,0.18)',
+  lineStrong: 'rgba(31,45,61,0.32)',
 
   // 深色板上的墨
-  onBoard: '#EAECF0',
-  onBoard72: 'rgba(234,236,240,0.72)',
-  onBoard55: 'rgba(234,236,240,0.55)',
-  onBoardLine: 'rgba(234,236,240,0.18)',
-  onBoardFaint: 'rgba(234,236,240,0.09)',
+  onBoard: '#FFF5C2',
+  onBoard72: 'rgba(255,245,194,0.74)',
+  onBoard55: 'rgba(255,245,194,0.58)',
+  onBoardLine: 'rgba(255,245,194,0.20)',
+  onBoardFaint: 'rgba(255,245,194,0.10)',
 
   // 重點與警示
-  accent: '#FE7F2D',
-  accentSoft: 'rgba(254,127,45,0.18)',
-  accentInk: '#9A4A10',
-  alert: '#000000',
-  alertSoft: 'rgba(0,0,0,0.07)',
-  alertInk: '#000000',
+  accent: '#3081D0',
+  accentSoft: 'rgba(48,129,208,0.16)',
+  accentInk: '#1F5FA8',
+  accentDeep: '#2A6FB5',   // 按鈕底：白字壓在它上面才有 5.2:1
+  accent2: '#6DB9EF',      // 已達成、次要的面
+  alert: '#FF7E7E',
+  alertSoft: 'rgba(255,126,126,0.22)',
+  alertInk: '#C0392B',
 
   // 兩台磅秤
-  seriesGym: '#9A4A10',   // 細線要 5.3:1，不能用 accent 的 2.1:1
-  seriesHome: '#233D4D',
+  seriesGym: '#1F5FA8',
+  seriesHome: '#1F2D3D',
 };
 
 export const SANS = "'GenSen Rounded TW', 'Noto Sans TC', -apple-system, "

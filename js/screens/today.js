@@ -4,6 +4,7 @@ import { MEALS, SOURCES } from '../schema.js';
 import { dayTotals, mealTotals, kcalCeiling, proteinGap, scaleFood, addDays, todayKey } from '../nutrition.js';
 import { el, clear, fmt, gauge, numberStepper, toast } from '../ui.js';
 import { TK, SANS, MONO, COND } from '../tokens.js';
+import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
 
 const WATER_STEPS = [100, 250, 500];
 const CARDIO_DEFAULT = 200;
@@ -116,9 +117,9 @@ export default {
           onclick: () => onOpen(opts.which),
           dataset: { testid: `readout-${opts.which}` },
           style: {
-            flex: '1', padding: '12px 18px 11px', cursor: 'pointer',
-            borderRight: opts.divider ? `1px solid ${TK.line}` : 'none',
-            background: expanded === opts.which ? TK.card : 'transparent',
+            flex: '1', padding: '12px 14px 11px', cursor: 'pointer', borderRadius: '18px',
+            borderRight: opts.divider ? `2px dashed ${TK.cardSunk}` : 'none',
+            background: expanded === opts.which ? TK.cardSunk : 'transparent',
           },
         },
           E('div', { style: { fontSize: '13px', color: TK.ink70, letterSpacing: '2px' } }, opts.cap),
@@ -131,7 +132,7 @@ export default {
           E('div', { style: { fontSize: '13px', color: opts.noteTone || TK.ink70, marginTop: '3px' } }, opts.note));
         return c;
       };
-      return E('div', { style: { display: 'flex', borderBottom: `1px solid ${TK.line}` } },
+      return E('div', { style: card({ display: 'flex', padding: '2px 2px' }) },
         cell({
           which: 'kcal', divider: true, cap: '熱量', tone: TK.accentInk,
           big: n0(totals.kcal), small: `/ ${n0(ceil.ceiling)}`, limitTestid: 'kcal-ceiling',
@@ -151,9 +152,9 @@ export default {
         dataset: { testid: `gauge-${which}` },
         style: { flex: '1', cursor: 'pointer' },
       }, svg);
-      return E('div', { style: { display: 'flex', padding: '8px 10px 0' } },
+      return E('div', { style: card({ display: 'flex', padding: '10px 6px 0' }) },
         wrap('kcal', gauge({ kind: 'ceiling', value: totals.kcal, target: ceil.ceiling, unit: 'kcal', label: 'kcal', height: 164 })),
-        E('div', { style: { width: '1px', background: TK.line, margin: '6px 0 40px' } }),
+        E('div', { style: { width: '2px', background: TK.cardSunk, margin: '6px 0 40px', borderRadius: '2px' } }),
         wrap('protein', gauge({ kind: 'floor', value: totals.protein, target: profile.proteinTargetG, unit: 'g', label: '蛋白 g', height: 164 })));
     }
 
@@ -161,7 +162,7 @@ export default {
     function panel(...kids) {
       return E('div', {
         dataset: { testid: 'detail-panel' },
-        style: { background: TK.card, borderTop: `1px solid ${TK.lineStrong}`, borderBottom: `1px solid ${TK.lineStrong}`, padding: '12px 18px 16px', marginTop: '8px' },
+        style: card({ padding: '14px 16px 16px', marginTop: '0' }),
       }, ...kids);
     }
 
@@ -258,14 +259,11 @@ export default {
       MEALS.forEach((m) => {
         const items = day.meals[m.key] || [];
         const sub = mealTotals(items);
-        body.appendChild(E('tr', { dataset: { testid: `meal-${m.key}` }, style: { background: TK.lineFaint } },
+        body.appendChild(E('tr', { dataset: { testid: `meal-${m.key}` } },
           E('td', {
             colSpan: '2',
-            style: {
-              fontSize: '13px', fontWeight: '700', color: TK.ink, letterSpacing: '2px',
-              padding: '9px 0 9px 8px', borderBottom: `1px solid ${TK.lineStrong}`,
-            },
-          }, m.label),
+            style: { padding: '12px 0 7px', borderBottom: `1px solid ${TK.line}` },
+          }, E('span', { style: pill() }, m.label)),
           subTd(items.length ? n0(sub.kcal) : '—'),
           subTd(items.length ? n1(sub.protein) : '—')));
         if (!items.length) {
@@ -280,7 +278,7 @@ export default {
         totalTd(n0(totals.kcal), 'right', { fontWeight: '700', color: TK.accentInk, fontFamily: MONO }),
         totalTd(n1(totals.protein), 'right', { fontWeight: '700', fontFamily: MONO })));
 
-      return E('div', { style: { padding: '0 18px' } },
+      return E('div', { style: card({ padding: '4px 14px 10px' }) },
         E('table', { dataset: { testid: 'food-table' }, style: { width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' } },
           E('colgroup', {},
             E('col', { style: { width: '38%' } }), E('col', { style: { width: '24%' } }),
@@ -292,8 +290,8 @@ export default {
     function subTd(text) {
       return E('td', {
         style: {
-          fontFamily: MONO, fontSize: '13px', color: TK.ink70, textAlign: 'right',
-          padding: '9px 8px 9px 0', borderBottom: `1px solid ${TK.lineStrong}`,
+          fontFamily: MONO, fontSize: '13px', fontWeight: '700', color: TK.ink, textAlign: 'right',
+          padding: '12px 0 7px', borderBottom: `1px solid ${TK.line}`,
         },
       }, text);
     }
@@ -485,10 +483,10 @@ export default {
         style: { position: 'fixed', inset: '0', zIndex: '40', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' },
       },
         E('div', { onclick: onClose, style: { position: 'absolute', inset: '0', background: 'rgba(8,9,7,0.72)' } }),
-        E('div', { style: { position: 'relative', background: TK.card, borderTop: `3px solid ${TK.ink}`, maxHeight: '80%', overflow: 'auto' } },
+        E('div', { style: { position: 'relative', background: TK.card, borderRadius: '24px 24px 0 0', maxHeight: '80%', overflow: 'auto' } },
           E('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', padding: '14px 18px 10px', borderBottom: `1px solid ${TK.line}` } },
             E('div', { style: { fontSize: '17px', fontWeight: '700', letterSpacing: '1px' } }, title),
-            E('button', { type: 'button', onclick: onClose, style: Object.assign(ghostBtn(), { width: 'auto', padding: '4px 10px', border: 'none', color: TK.ink62, fontSize: '14px' }) }, '關閉')),
+            E('button', { type: 'button', onclick: onClose, style: ghostBtn({ width: 'auto', padding: '4px 10px', background: 'transparent', boxShadow: 'none', color: TK.ink62, fontSize: '14px' }) }, '關閉')),
           E('div', { style: { padding: '14px 18px 22px' } }, ...kids)));
     }
 
@@ -497,13 +495,13 @@ export default {
       const target = ctx.profile.waterTargetMl || 2000;
       const got = day.waterMl || 0;
       const pct = Math.min(100, target > 0 ? got / target * 100 : 0);
-      return E('div', { style: { padding: '0 18px 4px' } },
+      return E('div', { style: card() },
         E('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
           E('span', { dataset: { testid: 'water-readout' }, style: { fontFamily: MONO, fontSize: '16px' } }, `${n0(got)} / ${n0(target)} ml`),
           E('span', { style: { fontSize: '13px', color: got >= target ? TK.ink70 : TK.ink62 } },
             got >= target ? '已達標' : `還差 ${n0(target - got)} ml`)),
-        E('div', { style: { height: '8px', background: TK.lineFaint, marginTop: '8px' } },
-          E('div', { style: { height: '8px', width: `${pct}%`, background: TK.ink } })),
+        E('div', { style: { height: '12px', background: TK.cardSunk, marginTop: '10px', borderRadius: '999px', boxShadow: SUNK } },
+          E('div', { style: { height: '12px', width: `${pct}%`, background: TK.accent, borderRadius: '999px' } })),
         E('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
           ...WATER_STEPS.map((ml) => E('button', {
             type: 'button',
@@ -550,16 +548,15 @@ export default {
         dataset: { testid: 'cardio-input' },
         'aria-label': '有氧消耗 kcal',
         onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); saveCardio(); } },
-        style: {
-          width: '96px', background: 'transparent', border: `1px solid ${TK.ink62}`, color: TK.ink,
-          fontFamily: MONO, fontSize: '17px', padding: '8px 10px', textAlign: 'right',
-        },
+        style: sunkInput({
+          width: '84px', fontFamily: MONO, fontSize: '17px', padding: '9px 10px', textAlign: 'right',
+        }),
       });
 
-      return E('div', { style: { padding: '0 18px 4px' } },
+      return E('div', { style: card() },
         E('label', { for: 'today-resistance', style: { display: 'flex', alignItems: 'center', gap: '10px', padding: '2px 0 12px', cursor: 'pointer', fontSize: '15px' } },
           box, E('span', {}, '今日有重訓')),
-        E('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
+        E('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
           E('span', { style: { fontSize: '15px' } }, '有氧消耗'),
           input,
           E('span', { style: { fontFamily: MONO, fontSize: '14px', color: TK.ink62 } }, 'kcal'),
@@ -567,7 +564,7 @@ export default {
             type: 'button',
             dataset: { testid: 'cardio-save' },
             onclick: saveCardio,
-            style: Object.assign(solidBtn(), { width: 'auto', padding: '8px 16px', fontSize: '14px' }),
+            style: solidBtn({ width: 'auto', padding: '8px 14px', fontSize: '14px' }),
           }, '存'),
           E('button', {
             type: 'button',
@@ -576,7 +573,7 @@ export default {
               input.value = String(CARDIO_DEFAULT);
               saveCardio();
             },
-            style: Object.assign(ghostBtn(), { width: 'auto', padding: '8px 12px', fontSize: '14px' }),
+            style: ghostBtn({ width: 'auto', padding: '8px 11px', fontSize: '14px' }),
           }, `填 ${CARDIO_DEFAULT}`)),
         E('div', { style: { fontSize: '12px', color: TK.ink62, marginTop: '8px', lineHeight: '1.6' } }, '填機台顯示的數字'),
         E('div', {
@@ -588,7 +585,7 @@ export default {
     }
 
     function footer() {
-      return E('div', { style: { padding: '18px 18px 28px' } },
+      return E('div', { style: { padding: '8px 18px 30px' } },
         E('button', {
           type: 'button',
           dataset: { testid: 'go-add' },
@@ -597,27 +594,8 @@ export default {
         }, '打一樣食物'));
     }
 
-    function sectionLabel(text, ruled) {
-      return E('div', {
-        style: {
-          fontSize: '13px', fontWeight: '700', color: TK.ink70, letterSpacing: '2px',
-          padding: '16px 18px 9px', borderTop: ruled ? `1px solid ${TK.lineStrong}` : 'none', marginTop: '8px',
-        },
-      }, text);
-    }
-
-    function solidBtn() {
-      return {
-        display: 'block', width: '100%', border: `1px solid ${TK.ink}`, background: TK.ink, color: TK.paper,
-        fontFamily: SANS, fontSize: '15px', fontWeight: '700', padding: '13px 0', letterSpacing: '1px', cursor: 'pointer',
-      };
-    }
-
-    function ghostBtn() {
-      return {
-        display: 'block', width: '100%', border: `1px solid ${TK.ink62}`, background: 'transparent', color: TK.ink,
-        fontFamily: SANS, fontSize: '15px', fontWeight: '700', padding: '13px 0', letterSpacing: '1px', cursor: 'pointer',
-      };
+    function sectionLabel(text) {
+      return E('div', { style: sectionLabelStyle() }, text);
     }
 
     render();

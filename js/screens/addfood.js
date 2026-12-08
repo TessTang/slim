@@ -7,6 +7,7 @@ import {
 } from '../nutrition.js';
 import { el, clear, fmt, gauge, numberStepper, toast } from '../ui.js';
 import { TK, SANS, MONO, COND } from '../tokens.js';
+import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle } from '../skin.js';
 
 const SOURCE_OPTIONS = [
   { key: 'label', label: '營養標示' },
@@ -60,7 +61,7 @@ export default {
     const root = E('div', { style: { background: TK.paper, color: TK.ink, fontFamily: SANS, minHeight: '100%' } });
     const headEl = E('div', {});
     const searchEl = E('div', {});
-    const resultsEl = E('div', { dataset: { testid: 'results' }, style: { borderTop: `1px solid ${TK.lineStrong}`, maxHeight: '38vh', overflowY: 'auto' } });
+    const resultsEl = E('div', { dataset: { testid: 'results' }, style: Object.assign(cardFlush(), { overflowY: 'auto', maxHeight: '38vh' }) });
     const detailEl = E('div', { dataset: { testid: 'detail' } });
     const newFoodEl = E('div', { dataset: { testid: 'newfood' } });
     root.append(headEl, searchEl, resultsEl, detailEl, newFoodEl);
@@ -72,10 +73,9 @@ export default {
       placeholder: '打名稱就出，例如 饅',
       'aria-label': '搜尋食物',
       autocomplete: 'off',
-      style: {
-        flex: '1', minWidth: '0', background: 'transparent', border: 'none', outline: 'none',
-        color: TK.ink, fontFamily: SANS, fontSize: '20px', fontWeight: '700', padding: '0',
-      },
+      style: sunkInput({
+        flex: '1', minWidth: '0', fontFamily: SANS, fontSize: '20px', fontWeight: '700',
+      }),
     });
 
     input.addEventListener('input', () => {
@@ -166,11 +166,10 @@ export default {
             dataset: { testid: 'date-input' },
             'aria-label': '選擇日期',
             onchange: (ev) => { if (ev.target.value) setWorkingDate(ev.target.value); },
-            style: {
-              background: 'transparent', border: `1px solid ${TK.lineStrong}`, color: TK.ink70,
-              fontFamily: MONO, fontSize: '13px', padding: '6px 8px', colorScheme: 'dark',
-              borderRadius: '0', minWidth: '0', flex: '1',
-            },
+            style: sunkInput({
+              color: TK.ink70, fontFamily: MONO, fontSize: '13px', padding: '6px 10px',
+              colorScheme: 'light', minWidth: '0', flex: '1',
+            }),
           })));
     }
 
@@ -184,10 +183,9 @@ export default {
 
     function renderSearch() {
       clear(searchEl);
-      searchEl.appendChild(E('div', { style: { padding: '14px 18px 10px' } },
-        E('div', { style: { display: 'flex', alignItems: 'baseline', gap: '10px', borderBottom: `2px solid ${TK.ink}`, paddingBottom: '7px' } },
-          E('span', { style: { fontSize: '13px', color: TK.ink62, letterSpacing: '2px', flex: '0 0 auto' } }, '搜尋'),
-          input)));
+      searchEl.appendChild(E('div', { style: card({ display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px' }) },
+        E('span', { style: { fontSize: '13px', color: TK.ink62, letterSpacing: '2px', flex: '0 0 auto' } }, '搜尋'),
+        input));
     }
 
     function renderResults() {
@@ -207,7 +205,7 @@ export default {
           onclick: () => toggle(f),
           style: {
             padding: '11px 18px', borderBottom: `1px solid ${TK.lineFaint}`, cursor: 'pointer',
-            background: lit || on ? TK.card : 'transparent',
+            background: lit || on ? TK.cardSunk : 'transparent',
             borderLeft: `3px solid ${on ? TK.ink : (lit ? TK.ink62 : 'transparent')}`,
           },
         },
@@ -228,6 +226,7 @@ export default {
               style: {
                 border: `1px solid ${TK.lineStrong}`, background: 'transparent', color: TK.ink70,
                 fontFamily: SANS, fontSize: '12px', padding: '5px 8px', cursor: 'pointer', flex: '0 0 auto',
+                borderRadius: '10px',
               },
             }, '編輯')),
           E('div', {
@@ -249,30 +248,30 @@ export default {
     }
 
     // ---------- 選定之後 ----------
-    const liveEl = E('div', { dataset: { testid: 'live' }, style: { padding: '0 18px' } });
-    const previewEl = E('div', { dataset: { testid: 'preview' } });
-    const hintEl = E('div', { dataset: { testid: 'hint' }, style: { padding: '10px 18px 0', fontSize: '14px', lineHeight: '1.6' } });
+    const liveEl = E('div', { dataset: { testid: 'live' }, style: card() });
+    const previewEl = E('div', { dataset: { testid: 'preview' }, style: card() });
+    const hintEl = E('div', { dataset: { testid: 'hint' }, style: card({ fontSize: '14px', lineHeight: '1.6' }) });
     const submitEl = E('button', { type: 'button', dataset: { testid: 'submit' }, onclick: submit, style: solidBtn() }, '加進去');
 
     function renderDetail() {
       clear(detailEl);
       if (!basket.length) {
-        detailEl.appendChild(E('div', { dataset: { testid: 'basket-empty' }, style: { padding: '16px 18px', fontSize: '14px', color: TK.ink62, borderTop: `1px solid ${TK.lineStrong}`, lineHeight: '1.7' } },
+        detailEl.appendChild(E('div', { dataset: { testid: 'basket-empty' }, style: card({ fontSize: '14px', color: TK.ink62, lineHeight: '1.7' }) },
           '上面的清單點一下就會進到這一餐，想加幾樣就點幾樣。再點一次是取消。'));
         return;
       }
 
-      const rows = E('div', { dataset: { testid: 'basket' } });
+      const rows = E('div', { dataset: { testid: 'basket' }, style: cardFlush() });
       basket.forEach((line, idx) => rows.appendChild(basketRow(line, idx)));
 
       detailEl.append(
-        sectionLabel(`這一餐（${basket.length} 樣）`, true),
+        sectionLabel(`這一餐（${basket.length} 樣）`),
         rows,
-        sectionLabel('合計', false),
+        sectionLabel('合計'),
         liveEl,
-        sectionLabel('餐次', false),
+        sectionLabel('餐次'),
         mealPicker(),
-        sectionLabel('加進去之後', true),
+        sectionLabel('加進去之後'),
         previewEl,
         hintEl,
         E('div', { style: { padding: '16px 18px 28px' } }, submitEl));
@@ -328,7 +327,7 @@ export default {
         onclick: () => saveAsDefault(line),
         style: {
           marginTop: '9px', border: `1px solid ${TK.lineStrong}`, background: 'transparent', color: TK.ink70,
-          fontFamily: SANS, fontSize: '12px', padding: '6px 9px', cursor: 'pointer',
+          fontFamily: SANS, fontSize: '12px', padding: '6px 9px', cursor: 'pointer', borderRadius: '10px',
         },
       }, defaultBtnText(line));
       line.defBtn = defBtn;
@@ -372,12 +371,12 @@ export default {
     }
 
     function mealPicker() {
-      return E('div', { style: { padding: '0 18px', display: 'flex', gap: '8px' } },
+      return E('div', { style: card({ display: 'flex', gap: '8px' }) },
         ...MEALS.map((m) => E('button', {
           type: 'button',
           dataset: { testid: `meal-${m.key}` },
           onclick: () => { meal = m.key; renderDetail(); },
-          style: Object.assign(chip(meal === m.key), { flex: '1', padding: '10px 0' }),
+          style: chip(meal === m.key, { flex: '1', padding: '10px 0' }),
         }, m.label)));
     }
 
@@ -406,14 +405,14 @@ export default {
         if (e.line.defBtn) e.line.defBtn.textContent = defaultBtnText(e.line);
         if (!e.line.liveEl) return;
         clear(e.line.liveEl);
-        e.line.liveEl.style.color = e.error ? TK.alert : TK.ink70;
+        e.line.liveEl.style.color = e.error ? TK.alertInk : TK.ink70;
         e.line.liveEl.textContent = e.error
           ? e.error
           : `${n0(e.r.kcal)} kcal · 蛋白 ${n1(e.r.protein)} g · 脂肪 ${n1(e.r.fat)} g · 碳水 ${n1(e.r.carb)} g`;
       });
 
       if (bad.length) {
-        liveEl.appendChild(E('div', { dataset: { testid: 'basket-error' }, style: { fontSize: '14px', color: TK.alert, padding: '4px 0', lineHeight: '1.6' } },
+        liveEl.appendChild(E('div', { dataset: { testid: 'basket-error' }, style: { fontSize: '14px', color: TK.alertInk, padding: '4px 0', lineHeight: '1.6' } },
           `${bad.map((e) => e.line.food.name).join('、')}：${bad[0].error}。修好才能整餐加進去。`));
         submitEl.disabled = true;
         submitEl.style.opacity = '0.45';
@@ -438,17 +437,17 @@ export default {
 
       // 數字在上、量柱在下：會不會超是不用捲動就該答得出來的事。
       previewEl.append(
-        E('div', { style: { padding: '0 18px' } },
-          deltaRow('熱量', `${n0(before.kcal)} → ${n0(afterK)} / ${n0(ceil.ceiling)}`, afterK > ceil.ceiling ? TK.alert : TK.accentInk, 'delta-kcal'),
+        E('div', {},
+          deltaRow('熱量', `${n0(before.kcal)} → ${n0(afterK)} / ${n0(ceil.ceiling)}`, afterK > ceil.ceiling ? TK.alertInk : TK.accentInk, 'delta-kcal'),
           deltaRow('蛋白', `${n1(before.protein)} → ${n1(afterP)} / ${n0(ctx.profile.proteinTargetG)} g`, TK.ink, 'delta-protein')),
-        E('div', { style: { display: 'flex', justifyContent: 'center', gap: '18px', padding: '10px 18px 0' } },
+        E('div', { style: { display: 'flex', justifyContent: 'center', gap: '18px', padding: '10px 0 0' } },
           E('div', { style: { width: '96px' } }, gauge({ kind: 'ceiling', value: afterK, target: ceil.ceiling, unit: 'kcal', label: 'kcal', height: 132, compact: true })),
           E('div', { style: { width: '1px', background: TK.line, margin: '6px 0 40px' } }),
           E('div', { style: { width: '96px' } }, gauge({ kind: 'floor', value: afterP, target: ctx.profile.proteinTargetG, unit: 'g', label: '蛋白 g', height: 132, compact: true }))));
 
       const over = afterK - ceil.ceiling;
       const pGap = ctx.profile.proteinTargetG - afterP;
-      hintEl.style.color = over > 0 ? TK.alert : TK.ink70;
+      hintEl.style.color = over > 0 ? TK.alertInk : TK.ink70;
       hintEl.textContent = over > 0
         ? `這一餐會讓熱量超出上限 ${n0(over)} kcal${pGap > 0 ? `，而且蛋白還差 ${n1(pGap)} g。` : '，但蛋白會填滿。'}`
         : `兩軌都在範圍內，吃完還剩 ${n0(-over)} kcal 額度${pGap > 0 ? `，蛋白還差 ${n1(pGap)} g。` : '，蛋白已填滿。'}`;
@@ -551,10 +550,9 @@ export default {
           dataset: { testid: `nf-${key}` },
           'aria-label': label,
           oninput: (ev) => { draft[key] = ev.target.value; if (opts && opts.onInput) opts.onInput(); },
-          style: {
-            width: '100%', background: 'transparent', border: `1px solid ${TK.lineStrong}`, color: TK.ink,
-            fontFamily: opts && opts.number ? MONO : SANS, fontSize: '15px', padding: '9px 10px',
-          },
+          style: sunkInput({
+            width: '100%', fontFamily: opts && opts.number ? MONO : SANS, fontSize: '15px',
+          }),
         });
         return E('label', { style: { display: 'block', marginBottom: '10px' } },
           E('span', { style: { display: 'block', fontSize: '12px', color: TK.ink62, marginBottom: '4px', letterSpacing: '1px' } }, label),
@@ -580,7 +578,7 @@ export default {
             type: 'button',
             dataset: { testid: `nf-defunit-${o.u}` },
             onclick: () => { draft.defaultUnit = o.u; paintDefUnit(); },
-            style: Object.assign(chip(draft.defaultUnit === o.u), { flex: '1', padding: '10px 0' }),
+            style: chip(draft.defaultUnit === o.u, { flex: '1', padding: '10px 0' }),
           }, `預設按${o.t}算`));
         });
       };
@@ -594,7 +592,7 @@ export default {
             type: 'button',
             dataset: { testid: `nf-basis-${o.k}` },
             onclick: () => { draft.basis = o.k; paintBasis(); paintDefUnit(); },
-            style: Object.assign(chip(draft.basis === o.k), { flex: '1', padding: '10px 0' }),
+            style: chip(draft.basis === o.k, { flex: '1', padding: '10px 0' }),
           }, o.t));
         });
         clear(servingWrap);
@@ -617,12 +615,12 @@ export default {
           type: 'button',
           dataset: { testid: `nf-source-${o.key}` },
           onclick: () => { draft.source = o.key; paintSource(); },
-          style: Object.assign(chip(draft.source === o.key), { flex: '1', padding: '10px 0' }),
+          style: chip(draft.source === o.key, { flex: '1', padding: '10px 0' }),
         }, o.label)));
       };
       paintSource();
 
-      const errEl = E('div', { dataset: { testid: 'nf-error' }, style: { fontSize: '14px', color: TK.alert, minHeight: '20px', lineHeight: '1.6' } });
+      const errEl = E('div', { dataset: { testid: 'nf-error' }, style: { fontSize: '14px', color: TK.alertInk, minHeight: '20px', lineHeight: '1.6' } });
 
       const save = E('button', {
         type: 'button',
@@ -695,8 +693,8 @@ export default {
         style: solidBtn(),
       }, isEdit ? '存檔' : '存進食物庫');
 
-      newFoodEl.appendChild(E('div', { dataset: { testid: isEdit ? 'editform' : 'newform' }, style: { borderTop: `1px solid ${TK.lineStrong}`, marginTop: '8px' } },
-        sectionLabel(isEdit ? `編輯「${editing.name}」` : '新增一筆食物', false),
+      newFoodEl.appendChild(E('div', { dataset: { testid: isEdit ? 'editform' : 'newform' }, style: card() },
+        sectionLabel(isEdit ? `編輯「${editing.name}」` : '新增一筆食物'),
         E('div', { style: { padding: '0 18px 28px' } },
           field('name', '名稱'),
           field('brand', '品牌（可空白）'),
@@ -724,35 +722,16 @@ export default {
     }
 
     // ---------- 小零件 ----------
-    function sectionLabel(text, ruled) {
-      return E('div', {
-        style: {
-          fontSize: '13px', fontWeight: '700', color: TK.ink70, letterSpacing: '2px',
-          padding: '16px 18px 9px', borderTop: ruled ? `1px solid ${TK.lineStrong}` : 'none', marginTop: ruled ? '8px' : '0',
-        },
-      }, text);
+    function sectionLabel(text) {
+      return E('div', { style: sectionLabelStyle() }, text);
     }
 
-    function chip(on) {
-      return {
-        border: `1px solid ${on ? TK.ink : TK.lineStrong}`, background: on ? TK.card : 'transparent',
-        color: on ? TK.ink : TK.ink70, fontFamily: SANS, fontSize: '14px', fontWeight: on ? '700' : '400',
+    function chip(on, extra) {
+      return pill(Object.assign({
+        border: `1px solid ${on ? TK.ink : TK.lineStrong}`, background: on ? TK.cardSunk : 'transparent',
+        color: on ? TK.ink : TK.ink70, fontWeight: on ? '700' : '400',
         padding: '7px 11px', cursor: 'pointer', textAlign: 'center',
-      };
-    }
-
-    function solidBtn() {
-      return {
-        display: 'block', width: '100%', border: `1px solid ${TK.ink}`, background: TK.ink, color: TK.paper,
-        fontFamily: SANS, fontSize: '15px', fontWeight: '700', padding: '13px 0', letterSpacing: '1px', cursor: 'pointer',
-      };
-    }
-
-    function ghostBtn() {
-      return {
-        display: 'block', width: '100%', border: `1px solid ${TK.ink62}`, background: 'transparent', color: TK.ink,
-        fontFamily: SANS, fontSize: '15px', fontWeight: '700', padding: '13px 0', letterSpacing: '1px', cursor: 'pointer',
-      };
+      }, extra || {}));
     }
 
     renderHead();
