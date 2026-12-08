@@ -1,0 +1,13 @@
+# 不上傳：這兩個目錄裡有 Tess 的身體數字與工作紀錄，而 repo 是公開的。
+.claude/
+design-demos/
+
+# 備份檔
+*.bak-*
+
+# tests.html 不上傳：它的測試資料用的是 Tess 的真實數字（體重、體脂、量測日），
+# 而 repo 是公開的。檔案留在本機，用 http 開就能跑。
+tests.html
+
+# 你自己的 Firebase 設定（含 apiKey）。範本是 firebase-config.example.js。
+firebase-config.js

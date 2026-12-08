@@ -1,0 +1,27 @@
+{
+  "name": "Slim 雙軌紀錄",
+  "short_name": "Slim",
+  "description": "每日飲食與體組成紀錄：熱量壓住上限，蛋白填滿下限。",
+  "lang": "zh-Hant",
+  "dir": "ltr",
+  "display": "standalone",
+  "orientation": "portrait",
+  "start_url": "./",
+  "scope": "./",
+  "background_color": "#EAECF0",
+  "theme_color": "#EAECF0",
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,0 +1,590 @@
+import { el, clear } from '../ui.js';
+import { SOURCES } from '../schema.js';
+import { addDays, dateRange, dayTotals, kcalCeiling, movingAverage, measuredTdee } from '../nutrition.js';
+import { TK, SANS } from '../tokens.js';
+
+const STYLE_ID = 'slim-trend-style';
+
+// 兩台磅秤各一條線。只靠顏色分不夠——壓深的暖色與深藍灰亮度只差 1.8 倍，
+// 色盲或灰階列印就分不出來，所以再加一個「實線 vs 虛線」的差別。
+export const SERIES_STYLE = {
+  gym: { color: TK.seriesGym, dash: 'none' },     // 健身房 MC-780MA：大目標，實線
+  home: { color: TK.seriesHome, dash: '7 4' },    // 家裡簡易型：看變化，虛線
+};
+const SERIES_COLOR = { gym: SERIES_STYLE.gym.color, home: SERIES_STYLE.home.color };
+const ALERT = TK.alert;
+const SURFACE = TK.paper;
+const GRID = TK.lineFaint;
+const AXIS_INK = TK.ink62;
+
+const CSS = `
+.st { color: var(--ink); background: var(--paper); font-family: var(--font-sans); }
+.st-head { padding: 10px 18px 12px; border-bottom: 1px solid var(--line); }
+.st-h1 { font-size: 19px; font-weight: 700; letter-spacing: 0.5px; }
+.st-sub { font-size: 13px; color: var(--ink-70); margin-top: 2px; }
+.st-pad { padding: 0 18px; }
+.st-bar { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.st-seg { flex: 1 0 auto; min-width: 60px; text-align: center; padding: 10px 8px; font-size: 13px; font-family: inherit; background: transparent; border: 0; border-right: 1px solid var(--line); color: var(--ink-62); cursor: pointer; }
+.st-seg[aria-pressed="true"] { color: var(--ink); font-weight: 700; box-shadow: inset 0 -3px 0 0 var(--ink); }
+.st-custom { display: flex; gap: 10px; align-items: center; padding: 10px 18px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-70); flex-wrap: wrap; }
+.st-date { background: var(--paper); color: var(--ink); border: 1px solid var(--line-strong); font-family: inherit; font-size: 14px; padding: 6px 8px; }
+.st-title { font-size: 14px; font-weight: 700; padding: 14px 0 2px; }
+.st-cap { font-size: 13px; color: var(--ink-70); line-height: 1.7; padding: 2px 0 8px; }
+.st-plot { position: relative; }
+.st-plot svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
+.st-legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 6px 0 0; }
+.st-key { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink-70); }
+.st-swatch { width: 18px; height: 3px; border-radius: 2px; flex: 0 0 auto; }
+.st-swatch-dot { width: 9px; height: 9px; border-radius: 50%; opacity: 0.55; margin-left: -4px; }
+.st-swatch-block { width: 12px; height: 12px; border-radius: 3px; }
+.st-tip { position: absolute; pointer-events: none; opacity: 0; transition: opacity 90ms linear; background: var(--card); border: 1px solid var(--line-strong); padding: 7px 9px; font-size: 13px; line-height: 1.6; white-space: nowrap; z-index: 5; }
+.st-tip[data-on="1"] { opacity: 1; }
+.st-tip b { font-weight: 700; }
+.st-num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.st-thin { font-size: 13px; color: var(--ink-62); }
+.st-warn { font-size: 14px; line-height: 1.8; color: var(--accent-ink); padding: 8px 0; }
+.st-empty { font-size: 15px; line-height: 1.8; color: var(--ink-70); padding: 20px 0; }
+.st-tile { border-top: 2px solid var(--ink); margin-top: 16px; padding: 12px 0 0; }
+.st-tile-l { font-size: 13px; color: var(--ink-70); letter-spacing: 1px; }
+.st-tile-v { font-size: 40px; font-weight: 700; line-height: 1.15; padding-top: 2px; letter-spacing: -0.5px; }
+.st-tile-miss { font-size: 16px; font-weight: 700; line-height: 1.5; padding-top: 4px; color: var(--accent-ink); }
+.st-tile-b { font-size: 13px; line-height: 1.75; color: var(--ink-70); padding-top: 4px; }
+.st-table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+.st-table th { font-size: 12px; font-weight: 500; color: var(--ink-62); text-align: left; padding: 6px 0; border-bottom: 1px solid var(--line-strong); }
+.st-table td { font-size: 14px; padding: 7px 0; border-bottom: 1px solid var(--line-faint); }
+.st-r { text-align: right; }
+.st-foot { padding: 0 0 28px; }
+`;
+
+function ensureStyle() {
+  if (document.getElementById(STYLE_ID)) return;
+  const s = document.createElement('style');
+  s.id = STYLE_ID;
+  s.textContent = CSS;
+  document.head.appendChild(s);
+}
+
+function sv(tag, attrs, ...kids) {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  Object.keys(attrs || {}).forEach((k) => {
+    if (attrs[k] != null) n.setAttribute(k, String(attrs[k]));
+  });
+  kids.forEach((k) => {
+    if (k == null) return;
+    n.appendChild(typeof k === 'string' ? document.createTextNode(k) : k);
+  });
+  return n;
+}
+
+const GEO = { w: 360, h: 216, l: 40, r: 14, t: 16, b: 30 };
+
+function niceTicks(lo, hi, count) {
+  if (!(hi > lo)) {
+    const mid = lo || 0;
+    return [mid - 1, mid, mid + 1];
+  }
+  const raw = (hi - lo) / (count - 1);
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) || 10 * mag;
+  const out = [];
+  let v = Math.floor(lo / step) * step;
+  while (v < hi - step * 0.001) {
+    out.push(Math.round(v * 1000) / 1000);
+    v += step;
+  }
+  out.push(Math.round(v * 1000) / 1000);
+  return out;
+}
+
+function barPath(x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h);
+  if (h <= 0) return '';
+  return 'M' + x + ' ' + (y + h) + ' L' + x + ' ' + (y + rr) +
+    ' Q' + x + ' ' + y + ' ' + (x + rr) + ' ' + y +
+    ' L' + (x + w - rr) + ' ' + y +
+    ' Q' + (x + w) + ' ' + y + ' ' + (x + w) + ' ' + (y + rr) +
+    ' L' + (x + w) + ' ' + (y + h) + ' Z';
+}
+
+function tipLayer(wrap, svg, dates, readAt, allowed) {
+  const tip = el('div', { class: 'st-tip' });
+  wrap.appendChild(tip);
+  const g = GEO;
+  const plotW = g.w - g.l - g.r;
+  const guide = sv('line', { x1: 0, y1: g.t, x2: 0, y2: g.h - g.b, stroke: TK.ink40, 'stroke-width': 1, opacity: 0 });
+  svg.appendChild(guide);
+
+  function at(ev) {
+    const box = svg.getBoundingClientRect();
+    const sx = (ev.clientX - box.left) / box.width * g.w;
+    const step = plotW / Math.max(1, dates.length);
+    let i = Math.round((sx - g.l - step / 2) / step);
+    i = Math.max(0, Math.min(dates.length - 1, i));
+    if (allowed && allowed.length) {
+      i = allowed.reduce((best, k) => (Math.abs(k - i) < Math.abs(best - i) ? k : best), allowed[0]);
+    }
+    const html = readAt(i);
+    if (!html) {
+      tip.dataset.on = '0';
+      guide.setAttribute('opacity', '0');
+      return;
+    }
+    const cx = g.l + step * (i + 0.5);
+    guide.setAttribute('x1', cx);
+    guide.setAttribute('x2', cx);
+    guide.setAttribute('opacity', '1');
+    tip.innerHTML = html;
+    tip.dataset.on = '1';
+    const px = (cx / g.w) * box.width;
+    tip.style.left = Math.max(2, Math.min(box.width - tip.offsetWidth - 2, px - tip.offsetWidth / 2)) + 'px';
+    tip.style.top = '2px';
+  }
+  svg.addEventListener('pointermove', at);
+  svg.addEventListener('pointerdown', at);
+  svg.addEventListener('pointerleave', () => {
+    tip.dataset.on = '0';
+    guide.setAttribute('opacity', '0');
+  });
+  return tip;
+}
+
+function axes(dates, ticks, yOf, fmtTick) {
+  const g = GEO;
+  const frag = sv('g', {});
+  ticks.forEach((v) => {
+    frag.appendChild(sv('line', { x1: g.l, y1: yOf(v), x2: g.w - g.r, y2: yOf(v), stroke: GRID, 'stroke-width': 1 }));
+    frag.appendChild(sv('text', {
+      x: g.l - 6, y: yOf(v) + 4, 'text-anchor': 'end', fill: AXIS_INK, 'font-size': 12,
+      'font-family': SANS,
+    }, fmtTick ? fmtTick(v) : String(v)));
+  });
+  const plotW = g.w - g.l - g.r;
+  const step = plotW / Math.max(1, dates.length);
+  const want = Math.min(4, dates.length);
+  const picks = [];
+  for (let k = 0; k < want; k += 1) picks.push(Math.round(k * (dates.length - 1) / Math.max(1, want - 1)));
+  Array.from(new Set(picks)).forEach((i) => {
+    frag.appendChild(sv('text', {
+      x: g.l + step * (i + 0.5), y: g.h - g.b + 16, 'text-anchor': 'middle', fill: AXIS_INK, 'font-size': 12,
+      'font-family': SANS,
+    }, dates[i].slice(5)));
+  });
+  frag.appendChild(sv('line', { x1: g.l, y1: g.h - g.b, x2: g.w - g.r, y2: g.h - g.b, stroke: AXIS_INK, 'stroke-width': 1 }));
+  return frag;
+}
+
+function lineChart({ dates, series, unit, decimals }) {
+  const g = GEO;
+  const plotW = g.w - g.l - g.r;
+  const step = plotW / Math.max(1, dates.length);
+  const xOf = (i) => g.l + step * (i + 0.5);
+  const idx = {};
+  dates.forEach((d, i) => { idx[d] = i; });
+
+  const all = [];
+  series.forEach((s) => s.points.forEach((p) => { if (p.value != null) all.push(p.value); }));
+  const lo = Math.min.apply(null, all);
+  const hi = Math.max.apply(null, all);
+  const pad = (hi - lo) * 0.18 || Math.max(0.5, Math.abs(hi) * 0.02);
+  const ticks = niceTicks(lo - pad, hi + pad, 5);
+  const yLo = ticks[0];
+  const yHi = ticks[ticks.length - 1];
+  const yOf = (v) => g.h - g.b - ((v - yLo) / (yHi - yLo || 1)) * (g.h - g.b - g.t);
+
+  const svg = sv('svg', { viewBox: '0 0 ' + g.w + ' ' + g.h, role: 'img' });
+  svg.appendChild(axes(dates, ticks, yOf, (v) => String(Math.round(v * 10) / 10)));
+
+  series.forEach((s) => {
+    const ma = movingAverage(s.points, 7);
+    s.ma = ma;
+    const seg = [];
+    ma.forEach((p) => {
+      if (p.value == null) return;
+      seg.push(xOf(idx[p.date]) + ' ' + yOf(p.value));
+    });
+    s.points.forEach((p) => {
+      if (p.value == null) return;
+      const c = sv('circle', {
+        cx: xOf(idx[p.date]), cy: yOf(p.value), r: 4.5,
+        fill: s.color, opacity: 0.45, stroke: SURFACE, 'stroke-width': 2,
+      });
+      c.dataset.rawDot = s.key;
+      svg.appendChild(c);
+    });
+    if (seg.length >= 2) {
+      const path = sv('path', {
+        d: 'M' + seg.join(' L'), fill: 'none', stroke: s.color, 'stroke-width': 2,
+        'stroke-dasharray': (SERIES_STYLE[s.key] || {}).dash || 'none',
+        'stroke-linejoin': 'round', 'stroke-linecap': 'round',
+      });
+      path.dataset.maLine = s.key;
+      svg.appendChild(path);
+      const lastP = ma.filter((p) => p.value != null).slice(-1)[0];
+      const lx = xOf(idx[lastP.date]);
+      const ly = yOf(lastP.value);
+      svg.appendChild(sv('circle', { cx: lx, cy: ly, r: 4.5, fill: s.color, stroke: SURFACE, 'stroke-width': 2 }));
+      svg.appendChild(sv('text', {
+        x: lx + 2, y: Math.max(g.t + 10, ly - 13), 'text-anchor': 'end',
+        fill: TK.ink, 'font-size': 13, 'font-weight': 700,
+        stroke: TK.paper, 'stroke-width': 3.5, 'paint-order': 'stroke',
+        'font-family': SANS,
+      }, lastP.value.toFixed(decimals) + (unit ? ' ' + unit : '')));
+      s.hasLine = true;
+    }
+  });
+
+  const wrap = el('div', { class: 'st-plot' });
+  wrap.appendChild(svg);
+  const live = {};
+  series.forEach((s) => s.points.forEach((p) => { live[idx[p.date]] = 1; }));
+  tipLayer(wrap, svg, dates, (i) => {
+    const d = dates[i];
+    const parts = [];
+    series.forEach((s) => {
+      const raw = s.points.find((p) => p.date === d);
+      const mav = (s.ma || []).find((p) => p.date === d);
+      if (!raw || raw.value == null) return;
+      parts.push('<b>' + s.label + '</b> <span class="st-num">' + raw.value.toFixed(decimals) + (unit ? ' ' + unit : '') + '</span>' +
+        (mav && mav.value != null ? ' · 均 <span class="st-num">' + mav.value.toFixed(decimals) + '</span>' : ''));
+    });
+    if (!parts.length) return '';
+    return '<div class="st-num">' + d + '</div>' + parts.join('<br>');
+  }, Object.keys(live).map(Number));
+  return wrap;
+}
+
+function barChart({ dates, values, limits, limitLabel, unit }) {
+  const g = GEO;
+  const plotW = g.w - g.l - g.r;
+  const step = plotW / Math.max(1, dates.length);
+  const bw = Math.max(3, Math.min(24, step - 2));
+  const all = values.filter((v) => v != null).concat(limits.filter((v) => v != null));
+  const hi = all.length ? Math.max.apply(null, all) : 1;
+  const ticks = niceTicks(0, hi * 1.02, 5);
+  const yHi = ticks[ticks.length - 1];
+  const yOf = (v) => g.h - g.b - (v / (yHi || 1)) * (g.h - g.b - g.t);
+
+  const svg = sv('svg', { viewBox: '0 0 ' + g.w + ' ' + g.h, role: 'img' });
+  svg.appendChild(axes(dates, ticks, yOf, (v) => String(Math.round(v))));
+
+  let overCount = 0;
+  dates.forEach((d, i) => {
+    const v = values[i];
+    if (v == null || v <= 0) return;
+    const lim = limits[i];
+    const over = lim != null && v > lim;
+    if (over) overCount += 1;
+    const x = g.l + step * (i + 0.5) - bw / 2;
+    const y = yOf(v);
+    const bar = sv('path', {
+      d: barPath(x, y, bw, g.h - g.b - y, 4),
+      fill: over ? ALERT : SERIES_COLOR.gym,
+    });
+    bar.dataset.bar = d;
+    svg.appendChild(bar);
+  });
+
+  const limPts = [];
+  dates.forEach((d, i) => {
+    const lim = limits[i];
+    if (lim == null) return;
+    const x0 = g.l + step * i;
+    const x1 = g.l + step * (i + 1);
+    limPts.push([x0, yOf(lim), x1]);
+  });
+  if (limPts.length) {
+    const d = limPts.map((p, k) => (k === 0 ? 'M' + p[0] + ' ' + p[1] : 'L' + p[0] + ' ' + p[1]) + ' L' + p[2] + ' ' + p[1]).join(' ');
+    const line = sv('path', { d, fill: 'none', stroke: TK.ink, 'stroke-width': 2, 'stroke-linejoin': 'round' });
+    line.dataset.limitLine = '1';
+    svg.appendChild(line);
+    const labelY = Math.max(g.t + 11, limPts[0][1] - 7);
+    svg.appendChild(sv('text', {
+      x: Math.min(limPts[0][0] + 1, g.w - g.r - 60), y: labelY,
+      fill: TK.ink, 'font-size': 12, 'font-weight': 700,
+    }, limitLabel));
+  }
+
+  const wrap = el('div', { class: 'st-plot' });
+  wrap.appendChild(svg);
+  tipLayer(wrap, svg, dates, (i) => {
+    const v = values[i];
+    const lim = limits[i];
+    if (v == null) return '';
+    const over = lim != null && v > lim;
+    return '<div class="st-num">' + dates[i] + '</div><b>' + Math.round(v) + ' ' + unit + '</b>' +
+      (lim != null ? ' / ' + Math.round(lim) + ' ' + unit : '') +
+      (over ? '<br>超出 ' + Math.round(v - lim) + ' ' + unit : '');
+  }, values.map((v, i) => (v == null ? -1 : i)).filter((i) => i >= 0));
+  wrap.dataset.overDays = String(overCount);
+  return wrap;
+}
+
+function legend(keys) {
+  return el('div', { class: 'st-legend' },
+    ...keys.map((k) => {
+      const marks = [el('span', {
+        class: 'st-swatch' + (k.block ? ' st-swatch-block' : '') + (k.dot ? ' st-swatch-dot' : ''),
+        style: (k.dash && k.dash !== 'none' && !k.dot && !k.block)
+          ? 'background:none;border-top:3px dashed ' + k.color
+          : 'background:' + k.color,
+      })];
+      if (k.pair) marks.push(el('span', { class: 'st-swatch st-swatch-dot', style: 'background:' + k.color }));
+      marks.push(k.label);
+      return el('div', { class: 'st-key' }, ...marks);
+    }));
+}
+
+const RANGES = [
+  { id: '7', label: '7 日', days: 7 },
+  { id: '14', label: '14 日', days: 14 },
+  { id: '30', label: '30 日', days: 30 },
+  { id: '90', label: '90 日', days: 90 },
+  { id: 'custom', label: '自訂', days: 0 },
+];
+
+const METRICS = [
+  { id: 'weight', label: '體重' },
+  { id: 'bodyFat', label: '體脂率' },
+  { id: 'girth', label: '圍度' },
+  { id: 'kcal', label: '每日熱量' },
+  { id: 'protein', label: '每日蛋白' },
+];
+
+const GIRTHS = [
+  { key: 'waistCm', label: '腰圍' },
+  { key: 'armCm', label: '臂圍' },
+  { key: 'hipCm', label: '臀圍' },
+  { key: 'thighCm', label: '大腿圍' },
+  { key: 'calfCm', label: '小腿圍' },
+];
+
+export default {
+  id: 'trend',
+  label: '趨勢',
+
+  async mount(container, ctx) {
+    ensureStyle();
+
+    const state = {
+      range: '30',
+      from: addDays(ctx.date, -29),
+      to: ctx.date,
+      metric: (ctx.params && ctx.params.metric) || 'weight',
+      girth: 'waistCm',
+      days: [],
+      metrics: [],
+    };
+
+    function applyRange(id) {
+      state.range = id;
+      const spec = RANGES.find((r) => r.id === id);
+      if (spec && spec.days) {
+        state.to = ctx.date;
+        state.from = addDays(ctx.date, -(spec.days - 1));
+      }
+    }
+
+    async function load() {
+      state.days = await ctx.store.listDays(state.from, state.to);
+      state.metrics = await ctx.store.listMetrics(state.from, state.to);
+    }
+
+    function pointsOf(source, read) {
+      return state.metrics
+        .filter((m) => m.source === source && read(m) != null)
+        .map((m) => ({ date: m.date, value: read(m) }));
+    }
+
+    function weightLike(read, unit, decimals, titleText, capText) {
+      const dates = dateRange(state.from, state.to);
+      const series = ['gym', 'home'].map((k) => ({
+        key: k, label: SOURCES[k], color: SERIES_COLOR[k], points: pointsOf(k, read),
+      }));
+      const used = series.filter((s) => s.points.length > 0);
+      const box = el('div', { class: 'st-pad' },
+        el('div', { class: 'st-title' }, titleText),
+        el('div', { class: 'st-cap' }, capText));
+
+      if (!used.length) {
+        box.appendChild(el('p', { class: 'st-empty' }, '這段區間兩台機器都沒有資料，沒有線可以畫。先去「身體」記一次量測。'));
+        return box;
+      }
+      box.appendChild(lineChart({ dates, series: used, unit, decimals }));
+      const keys = [];
+      used.forEach((s) => {
+        keys.push({
+          color: s.color,
+          dash: (SERIES_STYLE[s.key] || {}).dash || 'none',
+          label: s.label + (s.hasLine ? ' · 均線與原始點' : ' · 只有原始點'),
+          dot: !s.hasLine,
+          pair: s.hasLine,
+        });
+      });
+      box.appendChild(legend(keys));
+      used.forEach((s) => {
+        const n = s.points.length;
+        const maStart = (s.ma || []).filter((p) => p.value != null)[0];
+        if (n < 7 || !maStart) {
+          box.appendChild(el('p', { class: 'st-warn', dataset: { thin: s.key } },
+            s.label + ' 只有 ' + n + ' 筆，不足 7 筆畫不出移動平均，圖上只有原始點。'));
+        } else {
+          box.appendChild(el('p', { class: 'st-thin', dataset: { maStart: s.key } },
+            s.label + ' ' + n + ' 筆 · 移動平均自 ' + maStart.date + ' 起算'));
+        }
+      });
+      box.appendChild(el('p', { class: 'st-thin' }, '兩台的數值有系統性偏差，各自一條線，不混成一條，也不能互相比較。'));
+      return box;
+    }
+
+    function dayChart(kind) {
+      const dates = dateRange(state.from, state.to);
+      const byDate = {};
+      state.days.forEach((d) => { byDate[d.date] = d; });
+      const values = [];
+      const limits = [];
+      dates.forEach((d) => {
+        const day = byDate[d];
+        if (!day) {
+          values.push(null);
+          limits.push(kind === 'protein' ? ctx.profile.proteinTargetG : null);
+          return;
+        }
+        const t = dayTotals(day);
+        if (kind === 'kcal') {
+          values.push(t.kcal);
+          limits.push(kcalCeiling(ctx.profile, day).ceiling);
+        } else {
+          values.push(t.protein);
+          limits.push(ctx.profile.proteinTargetG);
+        }
+      });
+      const logged = values.filter((v) => v != null && v > 0).length;
+      const box = el('div', { class: 'st-pad' },
+        el('div', { class: 'st-title' }, kind === 'kcal' ? '每日熱量 kcal' : '每日蛋白 g'),
+        el('div', { class: 'st-cap' }, kind === 'kcal'
+          ? '白線是當日上限，已經把有氧消耗加回去，所以每天的高度不一樣。超過上限的那幾天是警示色。'
+          : '白線是每日目標 ' + ctx.profile.proteinTargetG + ' g。減脂期蛋白要吃滿，肌肉才留得住。'));
+      if (!logged) {
+        box.appendChild(el('p', { class: 'st-empty' }, '這段區間沒有任何飲食紀錄，畫不出柱狀圖。'));
+        return box;
+      }
+      const chart = barChart({
+        dates, values, limits,
+        limitLabel: kind === 'kcal' ? '當日上限' : '目標 ' + ctx.profile.proteinTargetG,
+        unit: kind === 'kcal' ? 'kcal' : 'g',
+      });
+      box.appendChild(chart);
+      box.appendChild(legend([
+        { color: SERIES_COLOR.gym, label: kind === 'kcal' ? '當日攝取' : '當日蛋白', block: true },
+        { color: TK.alert, label: kind === 'kcal' ? '超過上限的那天' : '超過目標的那天', block: true },
+      ]));
+      box.appendChild(el('p', { class: 'st-thin' }, '有紀錄 ' + logged + ' 天 · ' +
+        (kind === 'kcal' ? '超過上限 ' + chart.dataset.overDays + ' 天' : '達標 ' + chart.dataset.overDays + ' 天')));
+      return box;
+    }
+
+    function tdeeBlock() {
+      const res = measuredTdee(state.days, state.metrics);
+      const box = el('div', { class: 'st-pad' }, el('div', { class: 'st-tile' },
+        el('div', { class: 'st-tile-l' }, '實測 TDEE · 體重回歸')));
+      const tile = box.firstChild;
+      if (!res) {
+        const logged = state.days.filter((d) => dayTotals(d).kcal > 0).length;
+        const weighed = state.metrics.filter((m) => m.weightKg != null).length;
+        const needDays = Math.max(0, 7 - logged);
+        const needWeights = Math.max(0, 2 - weighed);
+        const msg = needDays > 0
+          ? '資料還不夠，還需要 ' + needDays + ' 天'
+          : '資料還不夠，還需要 ' + needWeights + ' 筆體重';
+        tile.appendChild(el('div', { class: 'st-tile-miss', dataset: { tdee: 'short' } }, msg));
+        tile.appendChild(el('div', { class: 'st-tile-b' },
+          '回歸要這段區間內至少 7 天有攝取紀錄、至少 2 筆體重，目前是 ' + logged + ' 天與 ' + weighed +
+          ' 筆。在那之前上限先用公式值 ' + ctx.profile.tdeeFormula + ' kcal，這裡不會編一個數字給你。'));
+        return box;
+      }
+      tile.appendChild(el('div', { class: 'st-tile-v', dataset: { tdee: 'value' } }, Math.round(res.tdee) + ' kcal'));
+      tile.appendChild(el('div', { class: 'st-tile-b' },
+        '用了 ' + res.daysUsed + ' 天資料 · 平均攝取 ' + Math.round(res.avgIntake) + ' kcal · 體重變化 ' +
+        (res.weightDeltaKg > 0 ? '+' : '') + Math.round(res.weightDeltaKg * 100) / 100 + ' kg。公式估值是 ' +
+        ctx.profile.tdeeFormula + ' kcal，實測比公式準。'));
+      return box;
+    }
+
+    function rangeBar() {
+      return el('div', { class: 'st-bar' },
+        ...RANGES.map((r) => el('button', {
+          class: 'st-seg', type: 'button', 'aria-pressed': String(state.range === r.id),
+          dataset: { range: r.id },
+          onclick: async () => { applyRange(r.id); await load(); render(); },
+        }, r.label)));
+    }
+
+    function metricBar() {
+      return el('div', { class: 'st-bar' },
+        ...METRICS.map((m) => el('button', {
+          class: 'st-seg', type: 'button', 'aria-pressed': String(state.metric === m.id),
+          dataset: { metric: m.id },
+          onclick: () => { state.metric = m.id; render(); },
+        }, m.label)));
+    }
+
+    function girthBar() {
+      return el('div', { class: 'st-bar' },
+        ...GIRTHS.map((gg) => el('button', {
+          class: 'st-seg', type: 'button', 'aria-pressed': String(state.girth === gg.key),
+          dataset: { girth: gg.key },
+          onclick: () => { state.girth = gg.key; render(); },
+        }, gg.label)));
+    }
+
+    function customBar() {
+      return el('div', { class: 'st-custom' },
+        el('label', { for: 'st-from' }, '起'),
+        el('input', {
+          class: 'st-date', id: 'st-from', type: 'date', value: state.from, max: state.to,
+          onchange: async (e) => { state.from = e.target.value || state.from; await load(); render(); },
+        }),
+        el('label', { for: 'st-to' }, '訖'),
+        el('input', {
+          class: 'st-date', id: 'st-to', type: 'date', value: state.to, min: state.from,
+          onchange: async (e) => { state.to = e.target.value || state.to; await load(); render(); },
+        }));
+    }
+
+    function chartArea() {
+      if (state.metric === 'weight') {
+        return weightLike((m) => m.weightKg, 'kg', 1, '體重 kg',
+          '她細胞外液比例偏高，單日體重波動比一般人大。實線是 7 日移動平均，淡點是每次量到的原始值；要看的是線不是點。');
+      }
+      if (state.metric === 'bodyFat') {
+        return weightLike((m) => m.bodyFatPct, '%', 1, '體脂率 %',
+          '體脂率是這個階段真正的目標。實線是 7 日移動平均，淡點是原始值。');
+      }
+      if (state.metric === 'girth') {
+        const gg = GIRTHS.find((x) => x.key === state.girth);
+        return el('div', {}, girthBar(), weightLike((m) => m[state.girth], 'cm', 1, gg.label + ' cm',
+          '體重不動但圍度在減，就是體組成在改善，那是成功。實線是 7 日移動平均，淡點是原始值。'));
+      }
+      return dayChart(state.metric === 'kcal' ? 'kcal' : 'protein');
+    }
+
+    function render() {
+      clear(container);
+      const days = dateRange(state.from, state.to).length;
+      container.appendChild(el('section', { class: 'st' },
+        el('div', { class: 'st-head' },
+          el('div', { class: 'st-h1' }, '趨勢'),
+          el('div', { class: 'st-sub' }, state.from + ' 到 ' + state.to + ' · 共 ' + days + ' 天')),
+        rangeBar(),
+        state.range === 'custom' ? customBar() : el('span', { style: 'display:none' }),
+        metricBar(),
+        chartArea(),
+        tdeeBlock(),
+        el('div', { class: 'st-pad st-foot' })));
+    }
+
+    applyRange(state.range);
+    await load();
+    render();
+  },
+};

@@ -1,0 +1,97 @@
+/* Slim · 設計 token。2026-12-08 改版：Tess 指定的四色 + 源泉圓體。
+   原本是深底（#0E100C）的版本，她說「背景不要那麼黑」，所以整個翻成亮底。
+   方角、無圓角卡片、無漸層、無 emoji 這些照舊。
+
+   她給的四色：
+     #000000  黑      —— 最重的字；量柱超過上限時整條轉黑
+     #233D4D  深藍灰  —— 正文、深色儀表板、蛋白質那一軌
+     #FE7F2D  橘      —— 熱量那一軌、重點面
+     #EAECF0  淺灰    —— 頁面底
+
+   ⚠ 對比度實量（WCAG，背景 #EAECF0）：
+       #233D4D  9.6:1  ✓ 正文可用
+       #000000 16.7:1  ✓
+       #FE7F2D  2.1:1  ✗ 完全不能當字，連大字都不行
+     所以 **橘色只當「面」與「條」，永遠不當字**。
+     需要暖色的「字」時用 --accent-ink（#9A4A10，同色系壓深，5.3:1 ✓）。
+     深色儀表板上：#EAECF0 對 #233D4D 是 9.6:1 ✓；#000000 對 #FE7F2D 是 8.3:1 ✓。
+   這四條規則有機械驗收（tests.html §13），改色改到不合格會紅。 */
+
+:root {
+  /* ---- 面 ---- */
+  --paper: #EAECF0;        /* 頁面底 */
+  --card: #FFFFFF;         /* 卡片、列表 */
+  --card-sunk: #F2F3F6;    /* 卡片裡再凹一層：輸入框、表頭 */
+  --board: #233D4D;        /* 深色儀表板。全站唯一的深色面，留給雙軌量柱 */
+  --board-up: #2E4C5E;     /* 板子上淺一階 */
+
+  /* ---- 墨 ---- */
+  --ink: #233D4D;          /* 正文 */
+  --ink-strong: #000000;   /* 大數字、標題，要最重的時候 */
+  --ink-70: rgba(35, 61, 77, 0.70);
+  --ink-62: rgba(35, 61, 77, 0.62);   /* 次要文字的下限，再淡就不合格 */
+  --ink-40: rgba(35, 61, 77, 0.40);   /* 僅限非文字（圖示、刻度） */
+
+  /* ---- 線 ---- */
+  --line-faint: rgba(35, 61, 77, 0.08);
+  --line: rgba(35, 61, 77, 0.16);
+  --line-strong: rgba(35, 61, 77, 0.30);
+
+  /* ---- 深色板上的墨 ---- */
+  --on-board: #EAECF0;
+  --on-board-72: rgba(234, 236, 240, 0.72);
+  --on-board-55: rgba(234, 236, 240, 0.55);
+  --on-board-line: rgba(234, 236, 240, 0.18);
+  --on-board-faint: rgba(234, 236, 240, 0.09);
+
+  /* ---- 重點：熱量那一軌 ---- */
+  --accent: #FE7F2D;
+  --accent-soft: rgba(254, 127, 45, 0.18);
+  --accent-ink: #9A4A10;   /* 橘色當不了字，要暖色的字時用這個 */
+
+  /* ---- 超過上限 ---- */
+  --alert: #000000;
+  --alert-soft: rgba(0, 0, 0, 0.07);
+  --alert-ink: #000000;
+
+  /* ---- 兩台磅秤的折線 ---- */
+  /* 折線是 2px 的細線跟小點，#FE7F2D 對淺底只有 2.1:1，實際畫出來幾乎看不見，
+     所以折線用壓深的同色系（5.3:1）。面與條才用 --accent。 */
+  --series-gym: #9A4A10;   /* 健身房 TANITA MC-780MA：大目標 */
+  --series-home: #233D4D;  /* 家裡簡易型：看變化 */
+
+  /* ---- 字體 ---- */
+  /* 源泉圓體 GenSenRounded2 TW（ButTaiwan/gensen-font，SIL OFL 1.1）。
+     原檔一個字重 16 MB，不可能直接掛，所以切成 core（程式用得到的字，
+     開啟就載）＋ ext（其餘 CJK，分 32 段，打到才載）。@font-face 在 fonts.css。 */
+  --font-sans: 'GenSen Rounded TW', 'Noto Sans TC', -apple-system, BlinkMacSystemFont,
+    'Segoe UI', 'Microsoft JhengHei', sans-serif;
+  --font-mono: var(--font-sans);  /* 源泉的數字十個都是 555/1000 等寬，不必換字體 */
+  --font-cond: var(--font-sans);
+
+  /* ---- 字級 ----
+     Tess 指定：標註類不得小於 9px，其餘不得小於 12px。
+     所以 --fs-micro 以外的每一級都 ≥12，--fs-micro 只准用在量柱刻度這種標註上。
+     tests.html §13 會掃全部 font-size，破線就紅。 */
+  --fs-micro: 11px;   /* 標註限定：量柱刻度、圖表軸標 */
+  --fs-tiny: 12px;
+  --fs-label: 13px;
+  --fs-base: 14px;
+  --fs-body: 15px;
+  --fs-h2: 17px;
+  --fs-h1: 19px;
+  --fs-hero: 42px;
+
+  /* ---- 間距 ---- */
+  --pad-x: 18px;
+  --gap-1: 4px;
+  --gap-2: 8px;
+  --gap-3: 12px;
+  --gap-4: 18px;
+  --gap-5: 26px;
+
+  /* ---- 線與觸控 ---- */
+  --rule: 1px solid var(--line);
+  --rule-strong: 1px solid var(--line-strong);
+  --tap-min: 44px;
+}

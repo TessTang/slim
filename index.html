@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#EAECF0">
+<meta name="color-scheme" content="light">
+<title>Slim · 飲食與減脂紀錄</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="apple-touch-icon" href="icons/icon.svg">
+<meta name="application-name" content="Slim">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Slim">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<!-- 字體改成自己切好的源泉圓體子集，不再連 Google Fonts：少一個外部相依，
+     core 兩個字重合計 403 KB，先 preload 讓第一屏不閃字。 -->
+<link rel="preload" as="font" type="font/woff2" href="fonts/gensen-regular-core.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="fonts/gensen-bold-core.woff2" crossorigin>
+<!-- 網址帶版號：樣式檔彼此有相依（app.css 用的 token 定義在 tokens.css），
+     沒有版號時瀏覽器可能一個給新的、一個給舊的，畫面會靜默壞掉。 -->
+<link rel="stylesheet" href="css/tokens.css?v=20261208a">
+<link rel="stylesheet" href="css/fonts.css?v=20261208a">
+<link rel="stylesheet" href="css/app.css?v=20261208a">
+<script>
+/* 樣式版本哨兵。CSS 與 HTML 有可能一新一舊（瀏覽器快取各管各的），而缺了 token
+   的後果是「顏色靜默跑掉」——沒有錯誤、沒有 console 訊息，只有畫面壞掉。
+   所以開機先問一個一定要存在的 token，查不到就講出來。 */
+addEventListener('DOMContentLoaded', function () {
+  var v = getComputedStyle(document.documentElement).getPropertyValue('--paper').trim();
+  if (v) return;
+  var b = document.createElement('div');
+  b.id = 'stale-css';
+  b.setAttribute('role', 'alert');
+  b.style.cssText = 'position:fixed;inset:0 0 auto 0;z-index:9999;background:#000;'
+    + 'color:#fff;padding:14px 16px;font:14px/1.6 system-ui,sans-serif';
+  b.textContent = '樣式檔是舊的版本，畫面顏色會跑掉。請強制重新整理一次：'
+    + '電腦按 Ctrl+Shift+R，手機先關掉分頁再重開。';
+  document.body.insertBefore(b, document.body.firstChild);
+});
+</script>
+</head>
+<body>
+<div id="gate" class="gate" hidden>
+  <div class="gate-card">
+    <div class="gate-brand"><strong>Slim</strong><span>雙軌紀錄</span></div>
+    <h1 class="gate-h">先登入</h1>
+    <p class="gate-p" id="gate-msg">這裡面是你的飲食、體重與體組成紀錄，登入之後才看得到。</p>
+    <button type="button" class="gate-btn" id="gate-signin" data-testid="gate-signin">用 Google 帳號登入</button>
+    <p class="gate-note" id="gate-err" role="alert" hidden></p>
+    <p class="gate-fine">資料存在你自己的 Firebase 專案裡，只有你這個帳號讀得到。
+      照片不會上傳，也不會存進資料庫。</p>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="topbar-brand"><strong>Slim</strong><span>雙軌紀錄</span></div>
+    <nav class="datenav" id="datenav" aria-label="日期切換"></nav>
+    <div class="topbar-mode" id="modebox"></div>
+  </header>
+  <div id="fbbanner" aria-live="polite"></div>
+  <main id="screen" aria-live="polite"></main>
+  <nav class="tabbar" id="tabbar" aria-label="主要分頁"></nav>
+</div>
+
+<script type="module">
+import { createStore, createLocalStore } from './js/store.js';
+import { seedIfEmpty } from './js/seed.js';
+import { todayKey, addDays, weekdayLabel } from './js/nutrition.js';
+import { DEFAULT_PROFILE } from './js/schema.js';
+import { el, clear, toast } from './js/ui.js';
+import { openPanel, fallbackHelp } from './js/panel.js';
+
+const SCREENS = [
+  { id: 'today', label: '今日', module: './js/screens/today.js' },
+  { id: 'add', label: '打食物', module: './js/screens/addfood.js' },
+  { id: 'body', label: '身體', module: './js/screens/body.js' },
+  { id: 'trend', label: '趨勢', module: './js/screens/trend.js' },
+  { id: 'ai', label: 'AI 橋接', module: './js/screens/ai.js' },
+];
+
+const screenHost = document.getElementById('screen');
+const tabHost = document.getElementById('tabbar');
+const dateHost = document.getElementById('datenav');
+const modeHost = document.getElementById('modebox');
+const bannerHost = document.getElementById('fbbanner');
+
+const app = {
+  store: null,
+  profile: null,
+  date: '',
+  screenId: 'today',
+  params: {},
+  unmount: null,
+};
+
+const screenOf = (id) => SCREENS.find((s) => s.id === id) || SCREENS[0];
+
+function readHash() {
+  const raw = (location.hash || '').replace(/^#/, '').split('?')[0];
+  return SCREENS.some((s) => s.id === raw) ? raw : 'today';
+}
+
+function today() {
+  return todayKey(app.profile, new Date());
+}
+
+function setDate(dateStr) {
+  if (!dateStr || dateStr === app.date) return;
+  app.date = dateStr;
+  try { sessionStorage.setItem('slim:activeDate', dateStr); } catch (err) { /* 無痕模式 */ }
+  renderChrome();
+  mountScreen();
+}
+
+function navigate(screenId, params = {}) {
+  app.params = params || {};
+  const next = screenOf(screenId).id;
+  if (readHash() === next) {
+    app.screenId = next;
+    mountScreen();
+  } else {
+    location.hash = `#${next}`;
+  }
+}
+
+function renderTabs() {
+  clear(tabHost);
+  for (const s of SCREENS) {
+    const on = s.id === app.screenId;
+    tabHost.appendChild(el('button', {
+      type: 'button',
+      class: 'tab',
+      'aria-current': on ? 'page' : null,
+      onclick: () => navigate(s.id),
+    }, s.label));
+  }
+}
+
+function renderDateNav() {
+  clear(dateHost);
+  const isToday = app.date === today();
+  const [year, month, dayNum] = app.date.split('-');
+  const now = el('div', { class: 'datenav-now' },
+    el('div', { class: 'd-main' }, `${month} / ${dayNum}`,
+      el('span', { class: 'd-wk' }, weekdayLabel(app.date))),
+    el('div', { class: `d-sub${isToday ? '' : ' is-past'}` },
+      isToday ? `${year} · 今天` : `${year} · 補記中`,
+      isToday ? null : el('button', {
+        type: 'button', class: 'today-btn', onclick: () => setDate(today()),
+      }, '回今天')));
+
+  dateHost.appendChild(el('button', {
+    type: 'button', class: 'datenav-btn', 'aria-label': '前一天',
+    onclick: () => setDate(addDays(app.date, -1)),
+  }, '‹'));
+  dateHost.appendChild(now);
+  dateHost.appendChild(el('button', {
+    type: 'button', class: 'datenav-btn', 'aria-label': '後一天',
+    disabled: app.date >= today(),
+    onclick: () => setDate(addDays(app.date, 1)),
+  }, '›'));
+}
+
+// 狀態籤是面板的入口。她原本只能開主控台匯出，現在從這裡進去。
+function openDataPanel() {
+  openPanel({
+    store: app.store,
+    profile: app.profile,
+    onProfileSaved: (profile) => {
+      app.profile = profile;
+      renderChrome();
+      mountScreen();
+    },
+    onImported: (profile) => {
+      app.profile = profile;
+      renderChrome();
+      mountScreen();
+    },
+    onAuthChanged: () => location.reload(),
+  });
+}
+
+function renderMode() {
+  clear(modeHost);
+  if (!app.store) return;
+  const local = app.store.mode === 'local';
+  modeHost.appendChild(el('button', {
+    type: 'button',
+    class: 'mode-btn',
+    id: 'modebtn',
+    'aria-haspopup': 'dialog',
+    title: '資料與設定：備份、登入、目標',
+    onclick: openDataPanel,
+  },
+    el('span', { class: 'm-1' }, local ? '本機資料' : '已同步', el('span', { class: 'm-arrow' }, '›')),
+    el('span', { class: 'm-2' },
+      local
+        ? (app.store.configured ? '點這裡登入' : '未連 Firebase')
+        : (app.store.user && app.store.user.email) || '已登入')));
+}
+
+function renderChrome() {
+  renderTabs();
+  renderDateNav();
+  renderMode();
+}
+
+function placeholder(screen, reason) {
+  return el('div', { class: 'placeholder' },
+    el('span', { class: 'ph-mark' }, '尚未完成'),
+    el('strong', null, `${screen.label}：此畫面尚未完成`),
+    el('p', null,
+      `這個畫面由另一個模組提供，檔案是 ${screen.module}。`,
+      el('br'),
+      '核心資料層與共用元件已經可用，畫面補上之後這裡會自動變成內容。'),
+    reason ? el('p', { class: 'mono', style: { marginTop: '10px', fontSize: '12px' } }, reason) : null);
+}
+
+async function mountScreen() {
+  const screen = screenOf(app.screenId);
+  if (typeof app.unmount === 'function') {
+    try { app.unmount(); } catch (err) { console.warn('unmount 失敗', err); }
+  }
+  app.unmount = null;
+  clear(screenHost);
+
+  let mod = null;
+  let reason = '';
+  try {
+    mod = await import(screen.module);
+  } catch (err) {
+    reason = String((err && err.message) || err).slice(0, 160);
+  }
+
+  const view = mod && (mod.default || mod);
+  if (!view || typeof view.mount !== 'function') {
+    screenHost.appendChild(placeholder(screen, reason));
+    return;
+  }
+
+  const ctx = {
+    store: app.store,
+    profile: app.profile,
+    date: app.date,
+    setDate,
+    navigate,
+    refresh: () => mountScreen(),
+    params: app.params,
+  };
+
+  try {
+    const result = await view.mount(screenHost, ctx);
+    if (typeof result === 'function') app.unmount = result;
+    else if (result && typeof result.unmount === 'function') app.unmount = result.unmount;
+  } catch (err) {
+    console.error('畫面載入失敗', err);
+    clear(screenHost);
+    screenHost.appendChild(placeholder(screen, `mount 失敗：${(err && err.message) || err}`));
+  }
+}
+
+// 同步層沒接上時的那條橫幅。她登入成功卻讀不到資料時，這是她在畫面上
+// 唯一看得到的線索，所以它直接把規則全文與複製鈕放在這裡，不必先去開面板。
+// 關掉只關這一次，重新整理還會出現——問題沒解決就不該讓它消失。
+function renderBanner() {
+  clear(bannerHost);
+  if (!app.store) return;
+  const help = fallbackHelp(app.store.fallbackReason, { collapsed: true });
+  if (!help) return;
+  bannerHost.appendChild(el('div', { class: 'fb-banner', dataset: { testid: 'fb-banner' } },
+    el('div', { class: 'fb-banner-head' },
+      el('span', { class: 'fb-banner-tag' }, '同步層沒有接上'),
+      el('button', {
+        type: 'button', class: 'fb-banner-x', 'aria-label': '關閉這條提示',
+        dataset: { testid: 'fb-banner-close' },
+        onclick: () => clear(bannerHost),
+      }, '關閉')),
+    help));
+}
+
+// 登入頁。只有「有 Firebase 設定但還沒登入」時才會走到這裡。
+function showGate() {
+  const gate = document.getElementById('gate');
+  const btn = document.getElementById('gate-signin');
+  const err = document.getElementById('gate-err');
+  document.getElementById('app').hidden = true;
+  gate.hidden = false;
+
+  // 同步層本身壞掉（規則沒設、離線、資料庫沒建）時，登入鈕還是要能按，
+  // 但要先把原因講出來，不然她會以為是按鈕壞了。
+  const reason = app.store.fallbackReason;
+  if (reason && reason.code !== 'not-signed-in') {
+    const help = fallbackHelp(reason, { collapsed: true });
+    if (help) gate.querySelector('.gate-card').appendChild(help);
+  }
+
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    err.hidden = true;
+    try {
+      await app.store.signIn();
+      location.reload();
+    } catch (e) {
+      btn.disabled = false;
+      err.hidden = false;
+      err.textContent = '登入沒有成功：' + ((e && e.message) || e);
+    }
+  });
+}
+
+window.addEventListener('hashchange', () => {
+  app.screenId = readHash();
+  renderTabs();
+  mountScreen();
+});
+
+// 開機永遠要起得來。以前這裡是一個 try 包全部、catch 就整頁換成「啟動失敗」，
+// 於是同步層的任何一個失敗都讓五個畫面一起消失、連設定面板都打不開。
+// 現在每一步各自兜底，最壞的情況是本機模式加一條橫幅。
+(async function boot() {
+  try {
+    app.store = await createStore();
+  } catch (err) {
+    // createStore 自己已經把 Firebase 的失敗都接完了，走到這裡是真的出乎意料。
+    // 即使如此也不能沒有資料層：直接給本機的，並把原因留在橫幅上。
+    app.store = createLocalStore();
+    app.store.fallbackReason = {
+      code: 'store-boot-failed',
+      message: String((err && err.message) || err),
+    };
+  }
+
+  try {
+    app.profile = await app.store.getProfile();
+  } catch (err) {
+    app.profile = { ...DEFAULT_PROFILE };
+  }
+
+  // 登入閘門。沒登入就停在這裡，底下的畫面一個都不掛。
+  // 注意這擋的是畫面不是原始碼——真正的鎖是 Firestore 規則＋repo 裡不放身體數字。
+  if (app.store.configured && !app.store.user) {
+    showGate();
+    window.slim = app;
+    return;
+  }
+
+  app.date = (() => {
+    try { return sessionStorage.getItem('slim:activeDate') || today(); } catch (err) { return today(); }
+  })();
+  if (app.date > today()) app.date = today();
+  app.screenId = readHash();
+  document.getElementById('app').hidden = false;
+  renderChrome();
+  renderBanner();
+  await mountScreen();
+
+  try {
+    const seeded = await seedIfEmpty(app.store);
+    if (seeded.foods || seeded.metrics) {
+      toast(`已建立起始資料：食物 ${seeded.foods} 筆、量測 ${seeded.metrics} 筆`);
+      await mountScreen();
+    }
+  } catch (err) {
+    toast('起始資料沒有寫進去，其餘功能照常可用', 'alert');
+  }
+
+  window.slim = app;
+}());
+</script>
+</body>
+</html>

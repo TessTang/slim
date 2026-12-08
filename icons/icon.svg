@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Slim">
+  <title>Slim</title>
+  <rect width="512" height="512" fill="#233D4D"/>
+  <g>
+    <!-- 左：熱量，壓住。陶褐柱 + 骨白上限線 -->
+    <rect x="116" y="112" width="104" height="288" fill="rgba(234,236,240,0.12)"/>
+    <rect x="116" y="248" width="104" height="152" fill="#FE7F2D"/>
+    <rect x="100" y="200" width="136" height="12" fill="#EAECF0"/>
+    <!-- 右：蛋白，填滿。骨白柱 + 已過下限線 -->
+    <rect x="292" y="112" width="104" height="288" fill="rgba(234,236,240,0.12)"/>
+    <rect x="292" y="192" width="104" height="208" fill="#EAECF0"/>
+    <rect x="276" y="240" width="136" height="6" fill="#FE7F2D"/>
+    <!-- 共用底線 -->
+    <rect x="100" y="400" width="312" height="8" fill="#EAECF0"/>
+  </g>
+</svg>

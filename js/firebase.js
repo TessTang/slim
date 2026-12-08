@@ -1,0 +1,305 @@
+// Slim · Firestore 介面實作。只有在 firebase-config.js 存在時才會被載入。
+// 集合路徑：users/{uid}/profile/me、users/{uid}/foods/{id}、users/{uid}/days/{date}、
+//           users/{uid}/metrics/{date__source}。契約 §2。
+//
+// 四個 export 刻意切開，因為開機與登入是兩件事（契約 §2）：
+//   probeAuth()          只探測，一行 popup 都沒有。開機走這條
+//   interactiveSignIn()  只有使用者點擊才呼叫，popup 被擋就改整頁跳轉
+//   createFirestoreStore() 收一個已經確認登入的 handle，自己不觸發任何登入
+//   signOutOf()          登出。退回本機模式但人還在登入狀態時也要登得出來
+//
+// 回傳的 store 多兩個契約以外的東西，兩個都是為了「Firebase 掛掉不可以弄死 App」：
+//   store.probe()        開機時先讀一次 profile/me，讀不到就讓 store.js 退回本機
+//   每個方法都被 guard() 包過：執行期間失敗 → 一行中文 toast ＋ 回一個安全的值，
+//                            畫面照常重繪、她剛打的東西留在畫面上
+
+import {
+  DEFAULT_PROFILE, normalizeDay, metricDocId, newId, nowIso, METRIC_NUMBER_FIELDS,
+} from './schema.js';
+import { toast } from './ui.js';
+import { firestoreErrorText } from './fberrors.js';
+
+const SDK = 'https://www.gstatic.com/firebasejs/10.14.1';
+
+async function loadSdk() {
+  const [app, auth, firestore] = await Promise.all([
+    import(`${SDK}/firebase-app.js`),
+    import(`${SDK}/firebase-auth.js`),
+    import(`${SDK}/firebase-firestore.js`),
+  ]);
+  return { app, auth, firestore };
+}
+
+// 開機唯一允許走的路徑。初始化 app 與 auth、消化 redirect 回來的結果、
+// 等一次 onAuthStateChanged，然後就回傳。有登入就有 user，沒有就是 null。
+export async function probeAuth(config) {
+  const sdk = await loadSdk();
+  const app = sdk.app.initializeApp(config);
+  const auth = sdk.auth.getAuth(app);
+
+  // 從 signInWithRedirect 跳回來時，結果在這裡領。領不到不是錯，照常往下探測。
+  let redirectError = null;
+  try {
+    await sdk.auth.getRedirectResult(auth);
+  } catch (err) {
+    redirectError = err;
+  }
+
+  const user = await new Promise((resolve) => {
+    const stop = sdk.auth.onAuthStateChanged(auth, (u) => {
+      stop();
+      resolve(u || null);
+    });
+  });
+
+  return { sdk, app, auth, user, redirectError };
+}
+
+// 只有使用者點擊才會進來。popup 被擋或被關掉就改走整頁跳轉；
+// 跳轉會離開這個頁面，所以回傳 null 代表「還沒完成，等跳回來」。
+export async function interactiveSignIn(handle) {
+  const { sdk, auth } = handle;
+  const provider = new sdk.auth.GoogleAuthProvider();
+  try {
+    const result = await sdk.auth.signInWithPopup(auth, provider);
+    return result.user || null;
+  } catch (err) {
+    const code = err && err.code;
+    if (code === 'auth/popup-blocked' || code === 'auth/popup-closed-by-user') {
+      await sdk.auth.signInWithRedirect(auth, provider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+// 退回本機模式時 store 是 LocalStore，但人還在 Firebase 的登入狀態裡。
+// 沒有這個 export，她就只能靠清瀏覽器資料才登得出來。
+export async function signOutOf(handle) {
+  if (!handle || !handle.sdk) return null;
+  await handle.sdk.auth.signOut(handle.auth);
+  return null;
+}
+
+// 並行查詢的兩個陷阱，安全規則擋下讀取時會一起踩到（四個查詢同時失敗）：
+//   1. Promise.all 在第一個 reject 就回，其餘的 reject 沒有人接 → unhandled rejection
+//   2. 清單裡任何一支**同步**拋出，前面已經建好的 promise 也沒有人接
+// 所以收的是 thunk 不是 promise：先全部包成非同步、等全部 settle、再拋第一個錯。
+async function allOrFirstError(thunks) {
+  const settled = await Promise.allSettled(thunks.map((fn) => (async () => fn())()));
+  const bad = settled.find((r) => r.status === 'rejected');
+  if (bad) throw bad.reason;
+  return settled.map((r) => r.value);
+}
+
+export async function createFirestoreStore(handle) {
+  const { sdk, app, auth, user } = handle;
+  if (!user) throw new Error('createFirestoreStore 需要已經登入的使用者');
+  const db = sdk.firestore.initializeFirestore(app, {
+    localCache: sdk.firestore.persistentLocalCache({}),
+  });
+  const F = sdk.firestore;
+
+  const root = `users/${user.uid}`;
+  const docRef = (...segs) => F.doc(db, root, ...segs);
+  const colRef = (name) => F.collection(db, root, name);
+
+  // raw 只管「跟 Firestore 講話」。模式、登入與錯誤處理都在下面那層。
+  const raw = {
+    async getProfile() {
+      const snap = await F.getDoc(docRef('profile', 'me'));
+      if (snap.exists()) return { ...DEFAULT_PROFILE, ...snap.data() };
+      const fresh = { ...DEFAULT_PROFILE, updatedAt: nowIso() };
+      await F.setDoc(docRef('profile', 'me'), fresh);
+      return fresh;
+    },
+    async setProfile(patch) {
+      const next = { ...patch, updatedAt: nowIso() };
+      await F.setDoc(docRef('profile', 'me'), next, { merge: true });
+      return raw.getProfile();
+    },
+
+    async listFoods() {
+      const snap = await F.getDocs(colRef('foods'));
+      const list = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+      return list.sort((a, b) => {
+        const diff = (b.useCount || 0) - (a.useCount || 0);
+        if (diff !== 0) return diff;
+        return String(a.name).localeCompare(String(b.name), 'zh-Hant');
+      });
+    },
+    async upsertFood(food) {
+      const id = food.id || newId('food');
+      const next = { ...food, id, updatedAt: nowIso() };
+      await F.setDoc(docRef('foods', id), next);
+      return next;
+    },
+    async bumpFoodUse(foodId) {
+      await F.setDoc(
+        docRef('foods', foodId),
+        { useCount: F.increment(1), updatedAt: nowIso() },
+        { merge: true },
+      );
+    },
+    async deleteFood(foodId) {
+      await F.deleteDoc(docRef('foods', foodId));
+    },
+
+    async getDay(date) {
+      const snap = await F.getDoc(docRef('days', date));
+      return normalizeDay(snap.exists() ? snap.data() : null, date);
+    },
+    async setDay(date, day) {
+      const next = { ...normalizeDay(day, date), date, updatedAt: nowIso() };
+      await F.setDoc(docRef('days', date), next);
+      return next;
+    },
+    async listDays(fromDate, toDate) {
+      const q = F.query(
+        colRef('days'),
+        F.where('date', '>=', fromDate),
+        F.where('date', '<=', toDate),
+        F.orderBy('date'),
+      );
+      const snap = await F.getDocs(q);
+      return snap.docs.map((d) => normalizeDay(d.data(), d.id));
+    },
+
+    async getMetrics(date) {
+      const [gym, home] = await allOrFirstError([
+        () => F.getDoc(docRef('metrics', `${date}__gym`)),
+        () => F.getDoc(docRef('metrics', `${date}__home`)),
+      ]);
+      return {
+        gym: gym.exists() ? gym.data() : null,
+        home: home.exists() ? home.data() : null,
+      };
+    },
+    async setMetric(metric) {
+      const next = { ...metric, note: metric.note || '', updatedAt: nowIso() };
+      for (const f of METRIC_NUMBER_FIELDS) {
+        if (next[f] === undefined) next[f] = null;
+      }
+      await F.setDoc(docRef('metrics', metricDocId(next)), next);
+      return next;
+    },
+    async listMetrics(fromDate, toDate) {
+      const q = F.query(
+        colRef('metrics'),
+        F.where('date', '>=', fromDate),
+        F.where('date', '<=', toDate),
+        F.orderBy('date'),
+      );
+      const snap = await F.getDocs(q);
+      return snap.docs.map((d) => d.data());
+    },
+
+    async exportAll() {
+      const [profile, foods, daySnap, metricSnap] = await allOrFirstError([
+        () => raw.getProfile(),
+        () => raw.listFoods(),
+        () => F.getDocs(colRef('days')),
+        () => F.getDocs(colRef('metrics')),
+      ]);
+      return {
+        profile,
+        foods,
+        days: daySnap.docs.map((d) => normalizeDay(d.data(), d.id)).sort((a, b) => a.date.localeCompare(b.date)),
+        metrics: metricSnap.docs.map((d) => d.data()).sort((a, b) => a.date.localeCompare(b.date)),
+        exportedAt: nowIso(),
+      };
+    },
+    async importAll(obj) {
+      const counts = { foods: 0, days: 0, metrics: 0 };
+      if (!obj || typeof obj !== 'object') return counts;
+      if (obj.profile) await raw.setProfile(obj.profile);
+      for (const f of Array.isArray(obj.foods) ? obj.foods : []) {
+        await raw.upsertFood(f);
+        counts.foods += 1;
+      }
+      for (const d of Array.isArray(obj.days) ? obj.days : []) {
+        if (!d || !d.date) continue;
+        await raw.setDay(d.date, d);
+        counts.days += 1;
+      }
+      for (const m of Array.isArray(obj.metrics) ? obj.metrics : []) {
+        if (!m || !m.date || !m.source) continue;
+        await raw.setMetric(m);
+        counts.metrics += 1;
+      }
+      return counts;
+    },
+  };
+
+  // ---- 執行期間的失敗不可以弄死畫面 ----
+  //
+  // 她中途把規則改壞、或離線、或登入過期，Firestore 的每一個讀寫都會 reject。
+  // 這些呼叫散在五個畫面的 onclick 裡，沒有人接，於是畫面停在一半、她剛打的東西看不出有沒有存進去。
+  // 所以在這一層一次接完：一行中文 toast ＋ 回一個**符合契約形狀**的安全值，
+  // 畫面照常重繪、輸入留在原處。契約 §2 的回傳形狀就是這張表的依據。
+  const SAFE = {
+    getProfile: () => ({ ...DEFAULT_PROFILE }),
+    setProfile: (patch) => ({ ...DEFAULT_PROFILE, ...patch }),
+    listFoods: () => [],
+    upsertFood: (food) => ({ ...food, id: food.id || newId('food') }),
+    bumpFoodUse: () => undefined,
+    deleteFood: () => undefined,
+    getDay: (date) => normalizeDay(null, date),
+    setDay: (date, day) => ({ ...normalizeDay(day, date), date }),
+    listDays: () => [],
+    getMetrics: () => ({ gym: null, home: null }),
+    setMetric: (metric) => ({ ...metric }),
+    listMetrics: () => [],
+    exportAll: () => ({
+      profile: { ...DEFAULT_PROFILE }, foods: [], days: [], metrics: [], exportedAt: nowIso(),
+    }),
+    importAll: () => ({ foods: 0, days: 0, metrics: 0 }),
+  };
+
+  // 同一個錯誤在一次操作裡會連環出現（例如 setDay 之後接 bumpFoodUse）。
+  // 連吐三四個一樣的 toast 只會蓋住畫面，所以同一句話六秒內只講一次。
+  let lastSaid = '';
+  let lastSaidAt = 0;
+  function say(text) {
+    const now = Date.now();
+    if (text === lastSaid && now - lastSaidAt < 6000) return;
+    lastSaid = text;
+    lastSaidAt = now;
+    toast(text, 'alert');
+  }
+
+  const store = {
+    mode: 'firestore',
+    configured: true,
+    user: { uid: user.uid, email: user.email || '', displayName: user.displayName || '' },
+
+    // 開機時 store.js 會呼叫這一支，而且**不**被 guard 包住：
+    // 它就是要把第一次讀取的失敗往上拋，好讓 store.js 退回本機模式。
+    // 讀 profile/me 是最小的探測：一次 getDoc，不寫任何東西。
+    async probe() {
+      await F.getDoc(docRef('profile', 'me'));
+      return true;
+    },
+
+    async signIn() { return store.user; },
+    async signOut() {
+      await sdk.auth.signOut(auth);
+      store.user = null;
+      return null;
+    },
+  };
+
+  for (const name of Object.keys(SAFE)) {
+    store[name] = async (...args) => {
+      try {
+        return await raw[name](...args);
+      } catch (err) {
+        say(firestoreErrorText(err));
+        store.lastError = { code: err && err.code ? String(err.code) : '', message: String((err && err.message) || err) };
+        return SAFE[name](...args);
+      }
+    };
+  }
+
+  return store;
+}
