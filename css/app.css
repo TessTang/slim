@@ -2,6 +2,11 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* hidden 屬性要贏過任何 display 宣告。2026-12-08 實錯：.gate 自己宣告了 display:flex，
+   作者樣式表大過瀏覽器內建的 [hidden]{display:none}，於是登入成功之後 gate 還掛在畫面上。
+   驗收也沒抓到，因為我量的是 element.hidden 這個屬性、不是算出來的 display。 */
+[hidden] { display: none !important; }
+
 html { background: var(--paper); }
 
 body {
