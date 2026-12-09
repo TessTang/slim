@@ -8,6 +8,7 @@ import {
 import { el, clear, fmt, gauge, numberStepper, toast } from '../ui.js';
 import { TK, SANS, MONO, COND } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle } from '../skin.js';
+import { rankFoods, splitFoodsByUse, isOneOff, ONCE_PREFIX } from '../foodlist.js';
 
 const SOURCE_OPTIONS = [
   { key: 'label', label: '營養標示' },
@@ -45,6 +46,11 @@ export default {
     const today = todayKey(ctx.profile, new Date());
     let foods = await ctx.store.listFoods();
     let query = '';
+    // 這三個要宣告在第一次呼叫 rank 之前：rank 會寫 rareCount，let 在那之前碰它會擲 TDZ，
+    // 而那是在 mount 裡面 ⇒ 整個「打食物」畫面會變成「mount 失敗」。
+    let showRare = false;       // 「很少吃」那一段展開了沒（只有沒在搜尋時才分段）
+    let rareCount = 0;          // 收起來的有幾樣，給那顆展開鈕用
+    let rareFrom = -1;          // hits 裡從第幾個開始是很少吃的（-1＝沒分段）
     let hits = rank(foods, query);
     let highlight = hits.length ? 0 : -1;
     // 一次可以選好幾樣（早餐＝優酪乳 95 ml ＋ 奇芽籽 10 g ＋ 藍莓 50 g）。
@@ -100,16 +106,18 @@ export default {
       }
     });
 
+    // hits 的順序就是畫面上的順序——鍵盤高亮與捲動都用索引，兩者不可以不一致。
+    // 打了字就不分段：搜尋是要把東西找出來，這時候再藏一半會讓人以為沒有。
     function rank(list, q) {
-      const needle = q.trim().toLowerCase();
-      return list
-        .filter((f) => {
-          if (!needle) return true;
-          return (f.name || '').toLowerCase().includes(needle)
-            || (f.brand || '').toLowerCase().includes(needle);
-        })
-        .slice()
-        .sort((a, b) => (b.useCount || 0) - (a.useCount || 0) || (a.name || '').localeCompare(b.name || '', 'zh-Hant'));
+      if (String(q || '').trim()) {
+        rareCount = 0;
+        rareFrom = -1;
+        return rankFoods(list, q);
+      }
+      const { often, rare } = splitFoodsByUse(list, { now: new Date() });
+      rareCount = rare.length;
+      rareFrom = showRare && rare.length ? often.length : -1;
+      return showRare ? often.concat(rare) : often;
     }
 
     const lineOf = (id) => basket.find((b) => b.foodId === id) || null;
@@ -190,10 +198,14 @@ export default {
 
     function renderResults() {
       clear(resultsEl);
-      if (!hits.length) {
+      if (!hits.length && !rareCount) {
         resultsEl.appendChild(E('div', { style: { padding: '14px 18px', fontSize: '14px', color: TK.ink62 } },
           query.trim() ? `食物庫沒有「${query.trim()}」，往下可以新增一筆。` : '食物庫還是空的，往下可以新增一筆。'));
         return;
+      }
+      if (!hits.length) {
+        resultsEl.appendChild(E('div', { style: { padding: '14px 18px', fontSize: '14px', color: TK.ink62 } },
+          '最近 30 天都沒吃過庫裡的東西。按下面那顆可以把全部叫出來。'));
       }
       hits.forEach((f, i) => {
         const on = !!lineOf(f.id);
@@ -234,9 +246,29 @@ export default {
               fontFamily: MONO, fontSize: '13px', color: TK.ink70, marginTop: '5px',
               paddingLeft: '24px', lineHeight: '1.6',
             },
-          }, `${basisLabel(f)} ${n0(f.kcal)} kcal · 蛋白 ${n1(f.protein)} g · 用過 ${n0(f.useCount || 0)} 次`));
+          }, `${basisLabel(f)} ${n0(f.kcal)} kcal · 蛋白 ${n1(f.protein)} g · 用過 ${n0(f.useCount || 0)} 次`
+            + (rareFrom >= 0 && i >= rareFrom ? ' · 很少吃' : '')));
         resultsEl.appendChild(row);
       });
+      // 展開鈕放在最後一列：放中間的話，它會擠掉 resultsEl.children 的索引，
+      // 鍵盤高亮就會對到別人身上（highlight 是 hits 的索引）。
+      if (rareCount) {
+        resultsEl.appendChild(E('button', {
+          type: 'button',
+          dataset: { testid: 'rare-toggle' },
+          onclick: () => {
+            showRare = !showRare;
+            hits = rank(foods, query);
+            highlight = hits.length ? 0 : -1;
+            renderResults();
+          },
+          style: {
+            display: 'block', width: '100%', border: 'none', background: 'transparent',
+            color: TK.ink70, fontFamily: SANS, fontSize: '13px', letterSpacing: '1px',
+            padding: '12px 18px', cursor: 'pointer', textAlign: 'left',
+          },
+        }, showRare ? `收起很少吃的 ${rareCount} 樣 ▴` : `很少吃的還有 ${rareCount} 樣 ▾`));
+      }
       // 不用 scrollIntoView，自己把高亮列拉進可視範圍。
       const lit = resultsEl.children[highlight];
       if (lit) {
@@ -330,7 +362,8 @@ export default {
           fontFamily: SANS, fontSize: '12px', padding: '6px 9px', cursor: 'pointer', borderRadius: '10px',
         },
       }, defaultBtnText(line));
-      line.defBtn = defBtn;
+      // 這次就好的東西不在食物庫裡，沒有「以後的預設份量」這回事。
+      line.defBtn = isOneOff(f) ? null : defBtn;
 
       return E('div', {
         dataset: { testid: `basket-${idx}`, foodname: f.name },
@@ -348,7 +381,9 @@ export default {
         ...(unitSwitch ? [unitSwitch, E('div', { style: { height: '9px' } })] : []),
         stepper,
         lineLive,
-        defBtn);
+        isOneOff(f) ? E('div', {
+          style: { marginTop: '9px', fontSize: '12px', color: TK.ink62, letterSpacing: '1px' },
+        }, '這次就好 · 不會存進食物庫') : defBtn);
     }
 
     // 「我每天奇芽籽都 10 g」——按一下就寫回食物庫，下次選它直接帶 10 g。
@@ -469,7 +504,7 @@ export default {
       const now = new Date().toISOString();
       const items = list.map((e) => ({
         id: newId('item'),
-        foodId: e.line.food.id,
+        foodId: isOneOff(e.line.food) ? null : e.line.food.id,
         name: e.line.food.name,
         amount: e.line.amount,
         unit: e.line.unit,
@@ -487,7 +522,10 @@ export default {
       fresh.meals[meal] = (fresh.meals[meal] || []).concat(items);
       fresh.updatedAt = now;
       await ctx.store.setDay(date, fresh);
-      for (const e of list) await ctx.store.bumpFoodUse(e.line.food.id);
+      // 這次就好的東西不在庫裡，bumpFoodUse 會找不到；而且它本來就不該累積使用次數。
+      for (const e of list) {
+        if (!isOneOff(e.line.food)) await ctx.store.bumpFoodUse(e.line.food.id);
+      }
 
       const mealLabel = (MEALS.find((m) => m.key === meal) || {}).label || '';
       const names = items.map((it) => it.name);
@@ -622,6 +660,27 @@ export default {
 
       const errEl = E('div', { dataset: { testid: 'nf-error' }, style: { fontSize: '14px', color: TK.alertInk, minHeight: '20px', lineHeight: '1.6' } });
 
+      // 「這次就好」：外食、別人請的那種這輩子不會再打第二次的東西。
+      // 打開＝不寫進食物庫，直接進這一餐。編輯既有食物時不給這個選項。
+      let onceOnly = false;
+      const onceRow = E('div', { style: { marginBottom: '12px' } });
+      const paintOnce = () => {
+        clear(onceRow);
+        onceRow.appendChild(E('button', {
+          type: 'button',
+          dataset: { testid: 'nf-once', on: onceOnly ? '1' : '0' },
+          'aria-pressed': onceOnly ? 'true' : 'false',
+          onclick: () => { onceOnly = !onceOnly; paintOnce(); save.textContent = saveText(); },
+          style: chip(onceOnly, { width: '100%', padding: '11px 0' }),
+        }, onceOnly ? '■ 這次就好，不存進食物庫' : '□ 這次就好，不存進食物庫'));
+        onceRow.appendChild(E('div', {
+          style: { fontSize: '12px', color: TK.ink62, marginTop: '6px', lineHeight: '1.6' },
+        }, onceOnly
+          ? '這一筆只會留在今天的紀錄裡，食物庫不會多一樣東西（之後再吃要重打一次）。'
+          : '偶爾才吃一次的東西可以打開這個，食物庫就不會被撐長。'));
+      };
+      const saveText = () => (isEdit ? '存檔' : (onceOnly ? '加進這一餐' : '存進食物庫'));
+
       const save = E('button', {
         type: 'button',
         dataset: { testid: 'nf-save' },
@@ -662,8 +721,27 @@ export default {
           if (isEdit) {
             patch.id = editing.id;
             patch.useCount = editing.useCount || 0;
+            // 這張表單不管「最後一次吃到」，但 upsertFood 是白名單：不帶過去就會被清掉，
+            // 改個名字那樣東西就掉進「很少吃」被收起來了。
+            patch.lastUsedAt = editing.lastUsedAt || null;
           } else {
             patch.useCount = 0;
+          }
+
+          // 這次就好：不進食物庫，直接丟進籃子。當天紀錄本來就是完整快照，
+          // 而 today.js:418 對「沒有對應食物」的項目早就有按比例換算的退路。
+          if (!isEdit && onceOnly) {
+            const once = {
+              ...patch,
+              id: ONCE_PREFIX + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+              oneOff: true,
+            };
+            mode = 'pick';
+            editing = null;
+            renderNewFood();
+            choose(once);
+            toast(`已把 ${once.name} 加進這一餐（沒有存進食物庫）`, 'info');
+            return;
           }
 
           const saved = await ctx.store.upsertFood(patch);
@@ -691,7 +769,8 @@ export default {
           toast(isEdit ? `已更新 ${saved.name}` : `已把 ${saved.name} 存進食物庫`, 'info');
         },
         style: solidBtn(),
-      }, isEdit ? '存檔' : '存進食物庫');
+      }, saveText());
+      paintOnce();
 
       newFoodEl.appendChild(E('div', { dataset: { testid: isEdit ? 'editform' : 'newform' }, style: card() },
         sectionLabel(isEdit ? `編輯「${editing.name}」` : '新增一筆食物'),
@@ -710,6 +789,7 @@ export default {
           defUnitRow,
           E('div', { style: { fontSize: '12px', color: TK.ink62, marginBottom: '4px', letterSpacing: '1px' } }, '來源'),
           sourceRow,
+          ...(isEdit ? [] : [onceRow]),
           errEl,
           E('div', { style: { display: 'flex', gap: '10px', marginTop: '12px' } },
             save,

@@ -137,7 +137,7 @@ export async function createFirestoreStore(handle) {
     async bumpFoodUse(foodId) {
       await F.setDoc(
         docRef('foods', foodId),
-        { useCount: F.increment(1), updatedAt: nowIso() },
+        { useCount: F.increment(1), lastUsedAt: nowIso(), updatedAt: nowIso() },
         { merge: true },
       );
     },

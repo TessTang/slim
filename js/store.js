@@ -71,6 +71,9 @@ function normalizeFood(raw) {
       : (basis === 'perServing' ? 'serving' : 'g'),
     source: raw.source === 'ai' || raw.source === 'manual' ? raw.source : 'label',
     useCount: Number.isFinite(raw.useCount) ? raw.useCount : 0,
+    // 最後一次真的吃到它。normalizeFood 是白名單，少寫這一欄的話
+    // 匯出再匯入之後全部東西都會變成「很少吃」（importAll 走的是 upsertFood）。
+    lastUsedAt: typeof raw.lastUsedAt === 'string' ? raw.lastUsedAt : null,
     updatedAt: raw.updatedAt || nowIso(),
   };
 }
@@ -136,6 +139,9 @@ export function createLocalStore(storageArg) {
       const hit = map[foodId];
       if (!hit) return;
       hit.useCount = (Number(hit.useCount) || 0) + 1;
+      // lastUsedAt 跟 updatedAt 要分開：updatedAt 編輯食物也會動，
+      // 拿它當「最近吃過」會讓剛改過名字的東西誤判成常吃。
+      hit.lastUsedAt = nowIso();
       hit.updatedAt = nowIso();
       write(K_FOODS, map);
     },
