@@ -5,8 +5,9 @@ import { el, clear, toast } from '../ui.js';
 import { dayTotals, addDays, measuredTdee, kcalCeiling } from '../nutrition.js';
 import { renderDailyReport, ensureReportFont } from '../report-image.js';
 import {
-  buildPhotoPrompt, buildReportPrompt,
+  buildPhotoPrompt, buildReportPrompt, buildFoodLabelPrompt,
   parseAiReply, coerceEnvelope, validatePayload, payloadToDayItems,
+  isFoodLabelReply, payloadToFoods,
 } from '../ai-prompts.js';
 
 const NOTE_SAMPLE = '圖片中的是便當，炸雞腿有去皮';
@@ -123,7 +124,18 @@ const CSS = `
 .ai-dl { display:block; width:100%; text-align:center; text-decoration:none;
   background:var(--accent-deep); color:#fff; border-radius:var(--r-btn); font-size:15px;
   font-weight:700; padding:14px 0; letter-spacing:1px; margin-top:12px; }
+.ai-scroll { overflow-x:auto; margin-top:10px; }
+.ai-scroll .ai-tbl { margin-top:0; min-width:560px; }
+.ai-basis { display:flex; gap:6px; }
+.ai-basis button { background:var(--card); color:var(--ink-70); border:1px solid var(--line-strong);
+  border-radius:var(--r-btn); font-family:inherit; font-size:12px; font-weight:700;
+  padding:6px 9px; letter-spacing:1px; cursor:pointer; white-space:nowrap; }
+.ai-basis button[aria-pressed="true"] { background:var(--ink); color:var(--paper); border-color:var(--ink); }
+.ai-basis button:disabled { opacity:.42; cursor:default; }
+.ai-tag { font-size:12px; font-weight:700; letter-spacing:1px; white-space:nowrap; }
+.ai-tag-new { color:var(--accent-ink); }
 .ai-mt3 { margin-top:3px; }
+.ai-mb3 { margin-bottom:3px; }
 .ai-mt10 { margin-top:10px; }
 .ai-mt12 { margin-top:12px; }
 .ai-mt14 { margin-top:14px; }
@@ -145,7 +157,8 @@ export default {
     ensureCss();
 
     const st = {
-      tab: 'estimate',   // estimate = 估算（原本的三段）／image = 產出圖片
+      // estimate = 估算（原本的三段）／label = 營養標示匯入／image = 產出圖片
+      tab: 'estimate',
       photos: [],        // { file, url } — 只在記憶體裡，不上傳、不寫資料庫
       sheetUrl: '',
       drawing: false,
@@ -159,6 +172,7 @@ export default {
       errors: null,
       parseError: null,
       pending: null,
+      pendingFoods: null,
       writing: false,
     };
 
@@ -171,7 +185,10 @@ export default {
     }
 
     async function generate() {
-      if (st.mode === 'photo') {
+      if (st.tab === 'label') {
+        // 標示上有什麼就讀什麼，這支提示詞不需要我這邊的任何上下文。
+        st.prompt = buildFoodLabelPrompt();
+      } else if (st.mode === 'photo') {
         const { day, totals } = await loadDay(st.date);
         st.prompt = buildPhotoPrompt({
           profile: ctx.profile, day, totals,
@@ -229,12 +246,20 @@ export default {
       st.errors = null;
       st.parseError = null;
       st.pending = null;
+      st.pendingFoods = null;
       st.fixes = null;
 
       const parsed = parseAiReply(st.reply);
       if (!parsed.ok) {
         st.parseError = { error: parsed.error, detail: parsed.detail };
         render();
+        return;
+      }
+
+      // 2026-12-10 分流：營養標示走食物庫那條路。coerceEnvelope 是為 meal_estimate
+      // 寫的（它會把 type 改寫成 meal_estimate、硬塞日期與餐次），不可以套在這上面。
+      if (isFoodLabelReply(parsed.payload)) {
+        previewFoods(parsed.payload);
         return;
       }
 
@@ -262,6 +287,71 @@ export default {
         after: dayTotals(nextDay),
       };
       render();
+    }
+
+    // 營養標示：驗證過了才給預覽。既有食物在這裡讀一次，只為了在預覽上標「新增／更新」；
+    // 真正寫入前會再讀一次新的（中間她可能在別的屏改過食物庫）。
+    async function previewFoods(payload) {
+      const checked = validatePayload(payload);
+      if (!checked.ok) {
+        st.errors = checked.errors;
+        st.tab = 'label';
+        render();
+        return;
+      }
+      let existing = [];
+      try {
+        existing = await ctx.store.listFoods();
+      } catch (err) {
+        toast('讀不到食物庫，預覽只能先當成全部新增：' +
+          (err && err.message ? err.message : String(err)), 'alert');
+      }
+      st.pendingFoods = {
+        payload: checked.normalized,
+        existing,
+        // 預設選標示上有的那一欄；兩欄都有就先給每 100 公克（換算到任何克數都準）。
+        choices: Object.fromEntries(checked.normalized.items.map((it, i) => [i, it.allowedBases[0]])),
+      };
+      st.tab = 'label';
+      render();
+    }
+
+    function foodPlan() {
+      if (!st.pendingFoods) return null;
+      const { payload, choices, existing } = st.pendingFoods;
+      return payloadToFoods(payload, choices, existing);
+    }
+
+    async function commitFoods() {
+      const pf = st.pendingFoods;
+      if (!pf || st.writing) return;
+      st.writing = true;
+      render();
+      try {
+        // 重新讀一次：合併的依據必須是寫入當下的食物庫，不是預覽當時的快照。
+        const fresh = await ctx.store.listFoods();
+        const plan = payloadToFoods(pf.payload, pf.choices, fresh);
+        if (!plan.ok) {
+          st.errors = plan.errors;
+          return;
+        }
+        let updated = 0;
+        for (const food of plan.foods) {
+          if (food.id) updated += 1;
+          await ctx.store.upsertFood(food);
+        }
+        const added = plan.foods.length - updated;
+        toast(`已寫進食物庫：新增 ${added} 筆、更新 ${updated} 筆。`, 'info');
+        st.pendingFoods = null;
+        st.reply = '';
+        st.errors = null;
+        st.parseError = null;
+      } catch (err) {
+        toast('寫入失敗：' + (err && err.message ? err.message : String(err)), 'alert');
+      } finally {
+        st.writing = false;
+        render();
+      }
     }
 
     async function commit() {
@@ -295,10 +385,17 @@ export default {
       ));
       root.appendChild(el('div', { class: 'ai-tabs' },
         tabBtn('estimate', '估算'),
+        tabBtn('label', '營養標示'),
         tabBtn('image', '產出圖片'),
       ));
       if (st.tab === 'image') {
         root.appendChild(sectionImage());
+        return;
+      }
+      if (st.tab === 'label') {
+        root.appendChild(sectionLabelPrompt());
+        root.appendChild(sectionPaste());
+        root.appendChild(sectionFoods());
         return;
       }
       root.appendChild(sectionGenerate());
@@ -513,22 +610,162 @@ export default {
         el('button', { class: 'ai-btn-s', id: 'ai-gen', type: 'button', onclick: generate },
           '產生指令並複製')));
 
-      if (st.prompt) {
-        pad.appendChild(el('div', { class: 'ai-next', id: 'ai-next' },
-          st.mode === 'photo'
-            ? '已複製。貼到任何 AI 對話、把照片拖進去，再把它回的 JSON 貼回下面「二 · 貼上 AI 回覆」。'
-            : '已複製。貼到任何 AI 對話即可，這份報告用讀的，不會寫進資料庫。'));
-        pad.appendChild(el('div', { class: 'ai-cap' },
-          `指令全文 · ${st.prompt.length} 字 · 這就是你會送出去的內容`));
-        pad.appendChild(el('pre', { class: 'ai-pre', id: 'ai-prompt' }, st.prompt));
-        pad.appendChild(el('div', { class: 'ai-acts' },
-          el('button', { class: 'ai-btn', id: 'ai-copy', type: 'button', onclick: () => copy(st.prompt) }, '再複製一次'),
-          el('button', { class: 'ai-btn', id: 'ai-select', type: 'button', onclick: selectPrompt }, '選取全文'),
-        ));
-      }
+      appendPrompt(pad, st.mode === 'photo'
+        ? '已複製。貼到任何 AI 對話、把照片拖進去，再把它回的 JSON 貼回下面「二 · 貼上 AI 回覆」。'
+        : '已複製。貼到任何 AI 對話即可，這份報告用讀的，不會寫進資料庫。');
 
       wrap.appendChild(pad);
       return wrap;
+    }
+
+    // 指令全文＋兩顆複製鈕。三個分頁共用同一塊，#ai-prompt 也只會有一份
+    // （一次只畫一個分頁），所以 selectPrompt 的降級路徑照樣選得到全文。
+    function appendPrompt(pad, nextText) {
+      if (!st.prompt) return;
+      pad.appendChild(el('div', { class: 'ai-next', id: 'ai-next' }, nextText));
+      pad.appendChild(el('div', { class: 'ai-cap' },
+        `指令全文 · ${st.prompt.length} 字 · 這就是你會送出去的內容`));
+      pad.appendChild(el('pre', { class: 'ai-pre', id: 'ai-prompt' }, st.prompt));
+      pad.appendChild(el('div', { class: 'ai-acts' },
+        el('button', { class: 'ai-btn', id: 'ai-copy', type: 'button', onclick: () => copy(st.prompt) }, '再複製一次'),
+        el('button', { class: 'ai-btn', id: 'ai-select', type: 'button', onclick: selectPrompt }, '選取全文'),
+      ));
+    }
+
+    /* ---------- 營養標示匯入 ---------- */
+
+    function sectionLabelPrompt() {
+      const wrap = el('div', {});
+      wrap.appendChild(el('div', { class: 'ai-sec ai-sec-1' }, '一 · 複製提示詞'));
+      const pad = el('div', { class: 'ai-pad' });
+
+      pad.appendChild(el('div', { class: 'ai-note' },
+        '把商品背面的營養成分表拍照或打字，連同這段提示詞一起丟給任何 AI，' +
+        '再把它回的 JSON 貼到下面。提示詞已經交代了「飽和脂肪不要加進脂肪」「糖不要加進碳水」' +
+        '這幾條最常被算高的陷阱。'));
+
+      pad.appendChild(el('div', { class: 'ai-mt14' },
+        el('button', {
+          class: 'ai-btn-s', id: 'ai-label-gen', type: 'button', onclick: generate,
+        }, '複製營養標示提示詞')));
+
+      appendPrompt(pad, '已複製。貼到任何 AI 對話、把營養標示的照片拖進去，' +
+        '再把它回的 JSON 貼回下面「二 · 貼上 AI 回覆」。');
+
+      wrap.appendChild(pad);
+      return wrap;
+    }
+
+    function sectionFoods() {
+      const wrap = el('div', {});
+      wrap.appendChild(el('div', { class: 'ai-sec' }, '三 · 寫入前預覽'));
+      const pad = el('div', { class: 'ai-pad' });
+
+      if (!st.pendingFoods) {
+        pad.appendChild(el('div', { class: 'ai-empty', id: 'ai-food-empty' },
+          '還沒有待寫入的食物。AI 回覆要先過驗證這一關，格式有問題一筆都不會進食物庫。'));
+        wrap.appendChild(pad);
+        return wrap;
+      }
+
+      const { payload, choices } = st.pendingFoods;
+      const plan = foodPlan();
+      // 「新增還是更新」只有一個判準：payloadToFoods 有沒有帶出既有 id。
+      // 預覽不自己再比對一次同名——兩套比法遲早會不一致。
+      const planned = plan.ok ? plan.foods : [];
+
+      pad.appendChild(el('div', { class: 'ai-cap' },
+        `${payload.items.length} 筆 · 每一筆自己選要用哪一欄的數字`));
+
+      const rows = payload.items.map((it, i) => {
+        const basis = choices[i];
+        const col = basis === 'perServing' ? it.per_serving : it.per_100g;
+        const hit = planned[i] && planned[i].id ? planned[i] : null;
+        return el('tr', {},
+          // 「新增或更新」放在第一欄名稱上方，不放最後一欄。390px 下表格要橫捲，
+          // 而最後一欄不捲看不到——那正是她按下寫入之前最需要知道的一件事。
+          el('td', {}, el('div', { class: 'ai-mb3' }, el('span', {
+            class: 'ai-tag' + (hit ? '' : ' ai-tag-new'),
+            dataset: { action: !plan.ok ? 'blocked' : (hit ? 'update' : 'new') },
+          }, !plan.ok ? '—' : (hit ? '更新' : '新增'))),
+          it.name,
+            it.servings_per_pack != null
+              ? el('div', { class: 'ai-note ai-mt3' },
+                `本包裝含 ${n1(it.servings_per_pack)} 份` +
+                (it.serving_grams != null ? ` · 一份 ${n1(it.serving_grams)} g` : ''))
+              : (it.serving_grams != null
+                ? el('div', { class: 'ai-note ai-mt3' }, `一份 ${n1(it.serving_grams)} g`)
+                : el('div', { class: 'ai-note ai-mt3' }, '標示沒印一份幾克'))),
+          el('td', {}, it.brand || '—'),
+          el('td', {}, el('div', { class: 'ai-basis', dataset: { row: String(i) } },
+            basisBtn(i, 'per100g', '每 100 g', it.allowedBases),
+            basisBtn(i, 'perServing', '每' + (it.serving_label || '份'), it.allowedBases),
+          )),
+          el('td', { class: 'r ai-mono' }, col ? String(n0(col.kcal)) : '—'),
+          el('td', { class: 'r ai-mono' }, col ? n1(col.protein).toFixed(1) : '—'),
+          el('td', { class: 'r ai-mono' }, col ? n1(col.fat).toFixed(1) : '—'),
+          el('td', { class: 'r ai-mono' }, col ? n1(col.carb).toFixed(1) : '—'),
+          el('td', { class: 'r ai-mono' }, col && col.sodium != null ? String(n0(col.sodium)) : '未印'),
+        );
+      });
+
+      pad.appendChild(el('div', { class: 'ai-scroll' },
+        el('table', { class: 'ai-tbl', id: 'ai-food-table' },
+          el('thead', {}, el('tr', {},
+            el('th', {}, '名稱'),
+            el('th', {}, '品牌'),
+            el('th', {}, '用哪一欄'),
+            el('th', { class: 'r' }, 'kcal'),
+            el('th', { class: 'r' }, '蛋白 g'),
+            el('th', { class: 'r' }, '脂肪 g'),
+            el('th', { class: 'r' }, '碳水 g'),
+            el('th', { class: 'r' }, '鈉 mg'),
+          )),
+          el('tbody', {}, ...rows),
+        )));
+
+      pad.appendChild(el('div', { class: 'ai-note' },
+        '「更新」是指食物庫裡已經有同名同品牌的一筆，會蓋掉它的營養值，' +
+        '但吃過幾次與最後一次吃到的日期會留著。'));
+
+      if (payload.notes) {
+        pad.appendChild(el('div', { class: 'ai-note' }, 'AI 的備註：' + payload.notes));
+      }
+
+      if (!plan.ok) {
+        pad.appendChild(el('div', { class: 'ai-bad', id: 'ai-food-blocked' },
+          el('div', { class: 'ai-bad-h' }, `還不能寫入，${plan.errors.length} 條問題`),
+          el('ul', {}, ...plan.errors.map(m => el('li', {}, m)))));
+      }
+
+      pad.appendChild(el('div', { class: 'ai-acts' },
+        disableIf(el('button', {
+          class: 'ai-btn-s', id: 'ai-food-commit', type: 'button', onclick: commitFoods,
+        }, st.writing ? '寫入中…' : `寫入食物庫 ${payload.items.length} 筆`),
+        st.writing || !plan.ok),
+        disableIf(el('button', {
+          class: 'ai-btn', id: 'ai-food-cancel', type: 'button',
+          onclick: () => { st.pendingFoods = null; render(); },
+        }, '取消'), st.writing),
+      ));
+
+      wrap.appendChild(pad);
+      return wrap;
+    }
+
+    function basisBtn(i, basis, label, allowed) {
+      const can = allowed.includes(basis);
+      return disableIf(el('button', {
+        type: 'button',
+        id: `ai-basis-${i}-${basis}`,
+        'aria-pressed': st.pendingFoods.choices[i] === basis ? 'true' : 'false',
+        // 標示上沒有那一欄就按不下去。不會拿另一欄換算回來（規格 §2.4）。
+        title: can ? label : '標示上沒有這一欄',
+        onclick: () => {
+          st.pendingFoods.choices[i] = basis;
+          render();
+        },
+      }, label), !can);
     }
 
     function dateInput() {
@@ -571,6 +808,9 @@ export default {
           el('ul', {}, ...st.errors.map(m => el('li', {}, m))),
           el('div', { class: 'ai-note' }, '把這幾條貼回去叫 AI 重出一次，比自己手改快。'),
         ));
+      } else if (st.pendingFoods) {
+        pad.appendChild(el('div', { class: 'ai-ok', id: 'ai-parse-ok' },
+          `驗證通過：${st.pendingFoods.payload.items.length} 筆食物，往下看預覽。還沒寫入。`));
       } else if (st.pending && st.fixes && st.fixes.length) {
         pad.appendChild(el('div', { class: 'ai-ok', id: 'ai-parse-ok', dataset: { testid: 'ai-fixes' } },
           `驗證通過：${st.pending.items.length} 筆項目，` +

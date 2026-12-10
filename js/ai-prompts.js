@@ -421,6 +421,11 @@ export function validatePayload(payload) {
     return { ok: false, errors: ['最外層必須是一個 JSON 物件。'] };
   }
 
+  // 2026-12-10 分流：營養標示（food_label）的頂層欄位與營養值形狀都不一樣，
+  // 不可以偷用 meal_estimate 那條路。下面 meal_estimate 的判斷式一行不動——
+  // 這是在前面加一層，不是改寫原本的。
+  if (isFoodLabelReply(payload)) return validateFoodLabel(payload);
+
   const extra = Object.keys(payload).filter(k => !TOP_FIELDS.includes(k));
   if (extra.length) {
     errors.push(`出現契約以外的頂層欄位：${extra.join('、')}（只允許 ${TOP_FIELDS.join('、')}）`);
@@ -590,4 +595,317 @@ export function payloadToDayItems(payload) {
 function newId() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
   return 'ai-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+}
+
+/* ---------- 營養標示匯入（food_label）---------- */
+
+// 頂層只有這三個；多一個就列進 errors（跟 meal_estimate 同樣的紀律，但清單不同）。
+const FOOD_TOP_FIELDS = ['type', 'items', 'notes'];
+
+// 一欄營養值要有的四個數字。鈉是可有可無的第五個。
+const COLUMN_FIELDS = ['kcal', 'protein', 'fat', 'carb'];
+const COLUMN_RANGE = { kcal: [0, 5000], protein: [0, 300], fat: [0, 300], carb: [0, 600] };
+const SERVING_GRAMS_RANGE = [0, 5000];
+const SERVINGS_PER_PACK_RANGE = [0, 1000];
+
+// JSON 的欄位名 ↔ Food.basis 的值。順序就是預覽裡兩顆按鈕的順序。
+const COLUMN_KEYS = [['per_100g', 'per100g'], ['per_serving', 'perServing']];
+const BASES = COLUMN_KEYS.map(x => x[1]);
+
+const FOOD_LABEL_EXAMPLE = {
+  type: 'food_label',
+  items: [{
+    name: '鮪魚飯糰',
+    brand: '7-ELEVEN',
+    serving_grams: 110,
+    serving_label: '個',
+    servings_per_pack: 1,
+    per_100g: { kcal: 168, protein: 4.5, fat: 2.1, carb: 32.0, sodium: 410 },
+    per_serving: { kcal: 185, protein: 5.0, fat: 2.3, carb: 35.2, sodium: 451 },
+  }],
+  notes: '',
+};
+
+// 給「把營養成分表交給 AI」用。沒有參數：標示上有什麼就讀什麼，不需要我這邊的任何上下文。
+// 三條子列陷阱是這支提示詞存在的理由——不寫的話 AI 給的脂肪與碳水會系統性偏高。
+export function buildFoodLabelPrompt() {
+  return [
+    '只回一段 JSON，放在 ```json 程式碼框裡，框外一個字都不要寫。',
+    '不要開場白（例如「幫您讀取如下」）、不要說明、不要問我問題、不要先給文字版再給 JSON。',
+    '',
+    '我會給你商品的營養標示（照片或文字）。請照這個結構讀出來，欄位名一字不可改：',
+    '',
+    '```json',
+    JSON.stringify(FOOD_LABEL_EXAMPLE, null, 2),
+    '```',
+    '',
+    '## 子列不可以加進母列（這三條最常錯）',
+    '- 「飽和脂肪」「反式脂肪」是**脂肪的子列**，不可以加進 `fat`。`fat` 只取「脂肪」那一列的數字。',
+    '- 「糖」是**碳水化合物的子列**，不可以加進 `carb`。`carb` 只取「碳水化合物」那一列的數字。',
+    '- 「每一份量 X 公克」填進 `serving_grams`，「本包裝含 Y 份」填進 `servings_per_pack`。',
+    '',
+    '## 單位陷阱',
+    '- 熱量如果標的是 kJ（千焦），一律換成 kcal 再填：1 kcal = 4.184 kJ。',
+    '- 飲料的標示常常是「每 100 毫升」不是每 100 公克。這種**不要填 `per_100g`**，',
+    '  只填 `per_serving`，並把 `serving_label` 設成 "ml"、`serving_grams` 設成 null。',
+    '',
+    '## 其他規則',
+    '- 最外層只能有 type、items、notes 三個欄位，多一個我的程式就會擋掉。',
+    '- 台灣的標示本來就同時印「每份」與「每 100 公克」兩欄：**兩欄都要填**，',
+    '  我的程式會讓我自己選要用哪一欄，所以不要幫我挑，也不要自己換算補另一欄。',
+    '- 標示上真的沒有那一欄，就把整個 `per_100g`（或 `per_serving`）填 null，不要填 0。',
+    '- 數字就是數字：不要帶單位、不要寫成 "32-35" 這種區間字串。',
+    '- `sodium` 單位毫克（mg）；標示沒印就填 null。`brand` 看不出來就填 null。',
+    '- 一張照片裡有好幾個商品就一樣一筆，全部放在 `items` 陣列裡。',
+    '- 範圍：kcal 0–5000、protein 0–300、fat 0–300、carb 0–600、sodium 0–20000、',
+    '  serving_grams 0–5000、servings_per_pack 0–1000。',
+    '- `notes` 一兩句：標示上哪個數字模糊看不清、或你做過什麼單位換算。',
+    '',
+    '## 錯誤示範（這樣我的程式會整筆擋掉）',
+    '```json',
+    JSON.stringify({ name: '鮪魚飯糰', kcal: 185, protein: 5 }),
+    '```',
+    '營養值直接放在最外層、沒有分成 `per_100g` 與 `per_serving` 兩欄，就是錯的。',
+  ].join('\n');
+}
+
+// 這份回覆該不該走營養標示那條路。分流的依據是 type，但 AI 把 type 打錯是常態
+// （coerceEnvelope 整支就是為此而存在），所以 type 不對時再看形狀：兩欄營養值
+// 是營養標示獨有的。meal_estimate 永遠優先，它那條路的行為一個字都不受影響。
+export function isFoodLabelReply(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  if (payload.type === 'meal_estimate') return false;
+  if (payload.type === 'food_label') return true;
+  return Array.isArray(payload.items) && payload.items.some(
+    it => it && typeof it === 'object' && ('per_100g' in it || 'per_serving' in it));
+}
+
+// validatePayload 在 isFoodLabelReply 為真時分流到這裡。回傳形狀與 meal_estimate 那條路一致。
+function validateFoodLabel(payload) {
+  const errors = [];
+
+  const extra = Object.keys(payload).filter(k => !FOOD_TOP_FIELDS.includes(k));
+  if (extra.length) {
+    errors.push(`出現契約以外的頂層欄位：${extra.join('、')}（只允許 ${FOOD_TOP_FIELDS.join('、')}）`);
+  }
+
+  if (payload.type !== 'food_label') {
+    errors.push(`type 必須是 "food_label"，實際是 ${show(payload.type)}`);
+  }
+
+  const items = [];
+  if (!Array.isArray(payload.items)) {
+    errors.push(`items 必須是陣列，實際是 ${show(payload.items)}`);
+  } else if (payload.items.length < 1) {
+    errors.push('items 至少要有 1 筆，實際是空陣列。');
+  } else {
+    payload.items.forEach((item, i) => {
+      const normalized = validateFoodItem(item, i, errors);
+      if (normalized) items.push(normalized);
+    });
+  }
+
+  if (payload.notes != null && typeof payload.notes !== 'string') {
+    errors.push(`notes 必須是字串，實際是 ${show(payload.notes)}`);
+  }
+
+  if (errors.length) return { ok: false, errors };
+
+  return {
+    ok: true,
+    normalized: {
+      type: 'food_label',
+      items,
+      notes: typeof payload.notes === 'string' ? payload.notes : '',
+    },
+  };
+}
+
+function validateFoodItem(item, i, errors) {
+  const at = `items[${i}]`;
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    errors.push(`${at} 必須是物件，實際是 ${show(item)}`);
+    return null;
+  }
+
+  let bad = false;
+
+  if (typeof item.name !== 'string' || !item.name.trim()) {
+    errors.push(`${at}.name 必須是非空字串，實際是 ${show(item.name)}`);
+    bad = true;
+  }
+  if (item.brand != null && typeof item.brand !== 'string') {
+    errors.push(`${at}.brand 必須是字串或 null，實際是 ${show(item.brand)}`);
+    bad = true;
+  }
+  if (item.serving_label != null && typeof item.serving_label !== 'string') {
+    errors.push(`${at}.serving_label 必須是字串或 null，實際是 ${show(item.serving_label)}`);
+    bad = true;
+  }
+  if (!inOptionalRange(item.serving_grams, SERVING_GRAMS_RANGE, `${at}.serving_grams`, errors)) bad = true;
+  if (!inOptionalRange(item.servings_per_pack, SERVINGS_PER_PACK_RANGE, `${at}.servings_per_pack`, errors)) bad = true;
+
+  // 兩欄各自驗。給了但不完整＝擋下（AI 讀錯一半比沒讀到更危險），沒給就是沒那一欄。
+  const cols = {};
+  for (const [field, basis] of COLUMN_KEYS) {
+    if (item[field] == null) continue;
+    const got = validateColumn(item[field], `${at}.${field}`, errors);
+    if (got) cols[basis] = got;
+    else bad = true;
+  }
+
+  // 哪些 basis 選得了，是資料算出來的，不是畫面上判斷的。預覽直接讀這一欄決定要停用哪顆。
+  const allowedBases = BASES.filter(b => cols[b]);
+  if (!allowedBases.length) {
+    errors.push(`${at} 的 per_100g 與 per_serving 至少要有一組完整的 ${COLUMN_FIELDS.join('、')}。`);
+    bad = true;
+  }
+
+  if (bad) return null;
+
+  return {
+    name: item.name.trim(),
+    brand: typeof item.brand === 'string' && item.brand.trim() ? item.brand.trim() : null,
+    serving_label: typeof item.serving_label === 'string' && item.serving_label.trim()
+      ? item.serving_label.trim() : null,
+    serving_grams: isNum(item.serving_grams) ? item.serving_grams : null,
+    servings_per_pack: isNum(item.servings_per_pack) ? item.servings_per_pack : null,
+    per_100g: cols.per100g || null,
+    per_serving: cols.perServing || null,
+    allowedBases,
+  };
+}
+
+function validateColumn(col, at, errors) {
+  if (!col || typeof col !== 'object' || Array.isArray(col)) {
+    errors.push(`${at} 必須是物件或 null，實際是 ${show(col)}`);
+    return null;
+  }
+
+  let bad = false;
+  const out = {};
+  for (const field of COLUMN_FIELDS) {
+    const v = col[field];
+    if (!isNum(v)) {
+      errors.push(`${at}.${field} 不是數字，實際是 ${show(v)}`);
+      bad = true;
+      continue;
+    }
+    const [lo, hi] = COLUMN_RANGE[field];
+    if (v < lo || v > hi) {
+      errors.push(`${at}.${field} 超出 ${lo} 到 ${hi} 的範圍，實際是 ${v}`);
+      bad = true;
+      continue;
+    }
+    out[field] = v;
+  }
+
+  out.sodium = null;
+  if (col.sodium != null) {
+    if (!isNum(col.sodium)) {
+      errors.push(`${at}.sodium 必須是 null 或數字，實際是 ${show(col.sodium)}`);
+      bad = true;
+    } else if (col.sodium < SODIUM_RANGE[0] || col.sodium > SODIUM_RANGE[1]) {
+      errors.push(`${at}.sodium 超出 ${SODIUM_RANGE[0]} 到 ${SODIUM_RANGE[1]} 的範圍，實際是 ${col.sodium}`);
+      bad = true;
+    } else {
+      out.sodium = col.sodium;
+    }
+  }
+
+  return bad ? null : out;
+}
+
+function inOptionalRange(v, range, at, errors) {
+  if (v == null) return true;
+  if (!isNum(v)) {
+    errors.push(`${at} 必須是 null 或數字，實際是 ${show(v)}`);
+    return false;
+  }
+  if (v < range[0] || v > range[1]) {
+    errors.push(`${at} 超出 ${range[0]} 到 ${range[1]} 的範圍，實際是 ${v}`);
+    return false;
+  }
+  return true;
+}
+
+// 同名比對用的鍵。trim、小寫，全形半形不處理（契約 §2.5）。
+function foodKey(x) {
+  const norm = v => String(v == null ? '' : v).trim().toLowerCase();
+  return JSON.stringify([norm(x && x.name), norm(x && x.brand)]);
+}
+
+/* ---------- 轉成 Food ---------- */
+
+// 吃 validateFoodLabel 回的 normalized。choices 是 { [index]: 'per100g' | 'perServing' }，
+// 來自預覽裡每筆的選擇。existingFoods 是 store.listFoods() 的結果，用來做同名合併——
+// 這一層是純的，所以 store 由呼叫端讀好傳進來。
+//
+// 回傳 { ok:true, foods } 或 { ok:false, errors }。選了某個 basis 而那一欄是 null
+// 一律擋下，**不會**拿另一欄換算回來：標示上兩欄的數字是廠商各自四捨五入的，
+// 換算會造出一個標示上根本不存在的數字。
+export function payloadToFoods(payload, choices, existingFoods) {
+  const items = (payload && payload.items) || [];
+  const picks = choices || {};
+  const byKey = new Map();
+  for (const f of Array.isArray(existingFoods) ? existingFoods : []) {
+    if (!f || typeof f.name !== 'string') continue;
+    // 食物庫裡本來就可能有兩筆同名的（這個功能之前沒有合併這一步）。
+    // listFoods 依 useCount 遞減排序，所以留第一筆＝留吃得最兇的那筆，
+    // 分層依據才不會被丟掉。後面撞到的同名一律不覆蓋。
+    const key = foodKey(f);
+    if (!byKey.has(key)) byKey.set(key, f);
+  }
+
+  const errors = [];
+  const foods = [];
+
+  if (!items.length) errors.push('沒有任何要寫入的食物。');
+
+  items.forEach((it, i) => {
+    const at = `第 ${i + 1} 筆（${(it && it.name) || '沒有名字'}）`;
+    const basis = picks[i] === 'per100g' || picks[i] === 'perServing' ? picks[i] : null;
+    if (!basis) {
+      errors.push(`${at} 還沒選單位：請選「每 100 公克」或「每份」。`);
+      return;
+    }
+
+    const colLabel = basis === 'per100g' ? '每 100 公克' : '每份';
+    const col = basis === 'per100g' ? (it && it.per_100g) : (it && it.per_serving);
+    if (!col || typeof col !== 'object' || !COLUMN_FIELDS.every(k => isNum(col[k]))) {
+      errors.push(`${at} 選了「${colLabel}」，但標示上沒有${colLabel}那一欄。` +
+        '不會拿另一欄換算回來——兩欄的數字是廠商各自四捨五入的，換算會造出標示上不存在的數字。');
+      return;
+    }
+
+    const hit = byKey.get(foodKey(it));
+    const label = typeof it.serving_label === 'string' && it.serving_label.trim()
+      ? it.serving_label.trim() : null;
+
+    const food = {
+      name: String(it.name).trim(),
+      brand: typeof it.brand === 'string' && it.brand.trim() ? it.brand.trim() : null,
+      basis,
+      // perServing 的東西沒有份量名稱就顯示不出來（契約 §1 說必填），退路是「份」。
+      servingLabel: basis === 'perServing' ? (label || '份') : label,
+      servingGrams: isNum(it.serving_grams) ? it.serving_grams : null,
+      kcal: col.kcal,
+      protein: col.protein,
+      fat: col.fat,
+      carb: col.carb,
+      sodium: isNum(col.sodium) ? col.sodium : null,
+      defaultAmount: basis === 'perServing' ? 1 : 100,
+      defaultUnit: basis === 'perServing' ? 'serving' : 'g',
+      source: 'label',
+      // 撞到同名就把既有的次數與「最後一次吃到」帶回去。歸零的話
+      // splitFoodsByUse 會把常吃的東西重新歸到「很少吃」（契約 §2.5）。
+      useCount: hit && Number.isFinite(hit.useCount) ? hit.useCount : 0,
+      lastUsedAt: hit && typeof hit.lastUsedAt === 'string' ? hit.lastUsedAt : null,
+    };
+    if (hit && hit.id) food.id = hit.id;
+    foods.push(food);
+  });
+
+  if (errors.length) return { ok: false, errors };
+  return { ok: true, foods };
 }
