@@ -19,7 +19,12 @@ import {
 import { toast } from './ui.js';
 import { firestoreErrorText } from './fberrors.js';
 
-const SDK = 'https://www.gstatic.com/firebasejs/10.14.1';
+// 13.2.0 不是為了新功能，是為了 Firebase AI Logic：10.14.1 的 gstatic 上根本沒有
+// firebase-ai.js（實測 404），最早出現在 11.8.0，而官方要求最低 12.17.0。
+// 升到 13.2.0 一次到位。官方 CHANGELOG 查過 v11/v12/v13 的破壞性變更，
+// 對 app/auth/firestore 這三顆沒有任何一條命中，所以只要換版號字串。
+// 12.x 的版號在 gstatic 上不連續（12.20.0 不存在），要改版號先自己打一次看回不回 200。
+const SDK = 'https://www.gstatic.com/firebasejs/13.2.0';
 
 async function loadSdk() {
   const [app, auth, firestore] = await Promise.all([
