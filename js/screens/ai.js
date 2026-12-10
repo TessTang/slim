@@ -1,5 +1,9 @@
-// 屏 5 · AI 橋接。沒有後端，走剪貼簿。
-// 照片永遠不經過這裡：App 只產生文字提示詞，照片由 Tess 自己拖進 AI 網頁。
+// 屏 5 · AI 橋接。
+// 照片去哪裡，一個分頁一個答案，不要含混：
+//   估算、產出圖片 → 照片不離開這台裝置（估算只產文字提示詞，圖片是程式自己畫的）
+//   營養標示      → 「用 AI 讀照片」那顆鈕會把照片送到 Google 的 Gemini。
+//                   只進這一次請求，不落地、不寫資料庫（契約 §8）。
+//                   旁邊那條人工貼的路照舊，照片完全不經過程式。
 import { MEALS } from '../schema.js';
 import { el, clear, toast } from '../ui.js';
 import { dayTotals, addDays, measuredTdee, kcalCeiling } from '../nutrition.js';
@@ -8,7 +12,15 @@ import {
   buildPhotoPrompt, buildReportPrompt, buildFoodLabelPrompt,
   parseAiReply, coerceEnvelope, validatePayload, payloadToDayItems,
   isFoodLabelReply, payloadToFoods,
+  foodLabelResponseSchema, dataUrlToInline, inlineBudgetError, classifyAiError,
+  NO_APP_CODE, MAX_INLINE_BYTES,
 } from '../ai-prompts.js';
+
+// 規格 §4.2c：官方 get-started 範例用的就是這顆，而且支援圖片輸入。
+// 延遲不滿意再換 gemini-3.8-flash，改這一行就好。
+const LABEL_MODEL = 'gemini-4-hydrogen';
+// 一張營養標示正面加背面就夠了，第三張留給「一次拍到兩個商品」。
+const MAX_LABEL_PHOTOS = 3;
 
 const NOTE_SAMPLE = '圖片中的是便當，炸雞腿有去皮';
 
@@ -76,6 +88,10 @@ const CSS = `
   box-shadow:inset 0 3px 6px rgba(31,45,61,.16);
   padding:12px; max-height:170px; overflow:auto; margin-top:10px; }
 .ai-note { font-size:13px; color:var(--ink-70); line-height:1.75; margin-top:8px; }
+/* 一段裡的兩條路。小標而不是分頁——退路要一直看得見，不能收在開關後面。 */
+.ai-way { font-size:12px; letter-spacing:2px; font-weight:700; color:var(--ink-70);
+  padding-bottom:8px; }
+.ai-way-2 { margin-top:22px; padding-top:14px; border-top:1px solid var(--line); }
 .ai-bad { border-left:3px solid var(--alert); padding:10px 12px; margin-top:10px;
   background:var(--card); }
 .ai-bad-h { font-size:14px; font-weight:700; color:var(--alert-ink); }
@@ -159,9 +175,14 @@ export default {
     const st = {
       // estimate = 估算（原本的三段）／label = 營養標示匯入／image = 產出圖片
       tab: 'estimate',
-      photos: [],        // { file, url } — 只在記憶體裡，不上傳、不寫資料庫
+      photos: [],        // { file, url } — 產出圖片用。只在記憶體裡，不上傳、不寫資料庫
       sheetUrl: '',
       drawing: false,
+      // 營養標示那一條：這幾張會送進 Gemini 的請求裡，之後就丟掉。
+      // 刻意跟 st.photos 分開——不然在這邊選的照片會跑到「產出圖片」分頁去。
+      labelPhotos: [],
+      asking: false,
+      aiError: null,
       mode: 'photo',
       meal: ctx.params && ctx.params.meal ? ctx.params.meal : mealForNow(),
       date: ctx.date,
@@ -242,9 +263,115 @@ export default {
       toast('這個瀏覽器不給程式用剪貼簿。指令全文已選取，請自己按 Ctrl+C 或長按複製。', 'alert');
     }
 
+    /* ---------- 營養標示：直接問 Gemini（人工貼的那條路一個字都沒動） ---------- */
+
+    function addLabelPhotos(files) {
+      const room = MAX_LABEL_PHOTOS - st.labelPhotos.length;
+      if (room <= 0) {
+        toast(`最多 ${MAX_LABEL_PHOTOS} 張，先刪掉一張再加。`, 'alert');
+        return;
+      }
+      const picked = Array.from(files).filter(f => f && f.type.startsWith('image/'));
+      if (!picked.length) return;
+      for (const f of picked.slice(0, room)) {
+        st.labelPhotos.push({ file: f, url: URL.createObjectURL(f) });
+      }
+      st.aiError = null;
+      render();
+    }
+
+    function removeLabelPhoto(i) {
+      const got = st.labelPhotos[i];
+      if (!got) return;
+      URL.revokeObjectURL(got.url);
+      st.labelPhotos.splice(i, 1);
+      render();
+    }
+
+    function dropLabelPhotos() {
+      for (const p of st.labelPhotos) URL.revokeObjectURL(p.url);
+      st.labelPhotos = [];
+    }
+
+    // 照片只在這裡變成 base64，進這一次請求，然後連同 data URL 一起被丟掉。
+    function fileToInline(file) {
+      return new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onerror = () => reject(new Error(`「${file.name}」這張讀不開`));
+        fr.onload = () => {
+          const part = dataUrlToInline(fr.result);
+          if (!part) reject(new Error(`「${file.name}」不是看得懂的圖片格式`));
+          else resolve(part);
+        };
+        fr.readAsDataURL(file);
+      });
+    }
+
+    async function askAi() {
+      if (st.asking) return;
+      if (!st.labelPhotos.length) {
+        toast('先選一張營養標示的照片。', 'alert');
+        return;
+      }
+      st.asking = true;
+      st.aiError = null;
+      st.errors = null;
+      st.parseError = null;
+      render();
+
+      let handedToParse = false;
+      try {
+        const parts = await Promise.all(st.labelPhotos.map(p => fileToInline(p.file)));
+        const tooBig = inlineBudgetError(parts, MAX_INLINE_BYTES);
+        if (tooBig) throw new Error(tooBig);
+
+        const fb = await import('../firebase.js');
+        const hand = await fb.loadAi();
+        if (!hand) {
+          const err = new Error('沒有可用的 Firebase app');
+          err.code = NO_APP_CODE;
+          throw err;
+        }
+        const { ai, app } = hand;
+        const model = ai.getGenerativeModel(
+          ai.getAI(app, { backend: new ai.GoogleAIBackend() }),
+          {
+            model: LABEL_MODEL,
+            generationConfig: {
+              // 13.2.0 實測：設了 responseSchema 而 mime 不是這個，建構 model 當場就擲
+              // AIError(unsupported)。兩個要一起給。
+              responseMimeType: 'application/json',
+              responseSchema: foodLabelResponseSchema(ai.Schema),
+            },
+          },
+        );
+
+        // 提示詞用同一支 buildFoodLabelPrompt()：子列陷阱那幾條兩條路都需要，
+        // 不複製一份出來各自漂移。
+        const res = await model.generateContent([buildFoodLabelPrompt(), ...parts]);
+
+        // 回來的東西照原樣放進那個 textarea：她看得到 AI 到底回了什麼、改得動，
+        // 而且接下來走的是跟人工貼版**完全同一條**驗證（parse → validatePayload）。
+        // responseSchema 管得了形狀，管不了「脂肪 900 公克」。
+        st.reply = res.response.text();
+        st.asking = false;
+        handedToParse = true;
+        parse();
+      } catch (err) {
+        st.aiError = classifyAiError(err, {
+          online: typeof navigator === 'object' && navigator ? navigator.onLine : true,
+        });
+      } finally {
+        st.asking = false;
+        if (!handedToParse) render();
+      }
+    }
+
     function parse() {
       st.errors = null;
       st.parseError = null;
+      // 上一次「直接問 AI」失敗的那塊要收掉：她已經改走貼的了，留著只會誤導。
+      st.aiError = null;
       st.pending = null;
       st.pendingFoods = null;
       st.fixes = null;
@@ -346,6 +473,8 @@ export default {
         st.reply = '';
         st.errors = null;
         st.parseError = null;
+        // 這幾張照片的任務結束了，當場釋放，不留在記憶體裡等下一次。
+        dropLabelPhotos();
       } catch (err) {
         toast('寫入失敗：' + (err && err.message ? err.message : String(err)), 'alert');
       } finally {
@@ -381,7 +510,10 @@ export default {
       clear(root);
       root.appendChild(el('div', { class: 'ai-head' },
         el('div', { class: 'ai-h1' }, 'AI 橋接'),
-        el('div', { class: 'ai-sub' }, '沒有後端，走剪貼簿。照片留在你手機裡，不會上傳、不會存進資料庫。'),
+        // 一句話交代這個分頁的照片會不會離開裝置。不是每個分頁都一樣，所以不能寫一句通用的。
+        el('div', { class: 'ai-sub' }, st.tab === 'label'
+          ? '營養標示可以按一顆鈕直接讓 AI 讀照片（照片會送出去、不存進資料庫），也可以自己貼。'
+          : '沒有後端，走剪貼簿。照片留在你手機裡，不會上傳、不會存進資料庫。'),
       ));
       root.appendChild(el('div', { class: 'ai-tabs' },
         tabBtn('estimate', '估算'),
@@ -634,10 +766,58 @@ export default {
 
     /* ---------- 營養標示匯入 ---------- */
 
+    // 兩條路放在同一段裡：上面是「按一顆鈕」，下面是「自己貼」。
+    // 下面那條是 API 打不通時的退路，所以**永遠展開、不收起來、不藏在任何開關後面**。
     function sectionLabelPrompt() {
       const wrap = el('div', {});
-      wrap.appendChild(el('div', { class: 'ai-sec ai-sec-1' }, '一 · 複製提示詞'));
+      wrap.appendChild(el('div', { class: 'ai-sec ai-sec-1' }, '一 · 把營養標示交給 AI'));
       const pad = el('div', { class: 'ai-pad' });
+
+      pad.appendChild(el('div', { class: 'ai-way' }, '直接問（快）'));
+
+      const file = on(el('input', {
+        id: 'ai-label-file', type: 'file', accept: 'image/*', multiple: true,
+        style: { display: 'none' },
+      }), 'change', e => {
+        addLabelPhotos(e.target.files || []);
+        e.target.value = '';
+      });
+      pad.appendChild(file);
+      pad.appendChild(el('button', {
+        class: 'ai-pick', id: 'ai-label-pick', type: 'button',
+        onclick: () => file.click(),
+      }, st.labelPhotos.length
+        ? `再加一張（${st.labelPhotos.length}/${MAX_LABEL_PHOTOS}）`
+        : '選營養標示的照片'));
+
+      if (st.labelPhotos.length) {
+        pad.appendChild(el('div', { class: 'ai-thumbs', id: 'ai-label-thumbs' },
+          ...st.labelPhotos.map((p, i) => el('div', { class: 'ai-thumb' },
+            el('img', { src: p.url, alt: `營養標示照片 ${i + 1}` }),
+            el('button', {
+              type: 'button', 'aria-label': `刪掉照片 ${i + 1}`,
+              onclick: () => removeLabelPhoto(i),
+            }, '×')))));
+      }
+
+      pad.appendChild(el('div', { class: 'ai-mt10' },
+        disableIf(el('button', {
+          class: 'ai-btn-s', id: 'ai-label-ask', type: 'button', onclick: askAi,
+        }, st.asking ? '正在問 AI…' : '用 AI 讀這張照片'), st.asking || !st.labelPhotos.length)));
+
+      // 這一段是她唯一會看到「照片離開這台裝置」的地方，所以講清楚，不含混。
+      pad.appendChild(el('div', { class: 'ai-note', id: 'ai-label-privacy' },
+        '按下去這幾張照片會送到 Google 的 Gemini 讀取：只進這一次請求，' +
+        '不存進資料庫、不留在這台裝置以外的地方。但它確實會離開這台裝置，' +
+        '而免費方案的內容 Google 可能用於改善產品並經人工審閱。不想送就用下面那條路。'));
+
+      if (st.aiError) {
+        pad.appendChild(el('div', { class: 'ai-bad', id: 'ai-label-aierror' },
+          el('div', { class: 'ai-bad-h' }, '直接問 AI 這條路沒通'),
+          el('ul', {}, el('li', {}, st.aiError.text))));
+      }
+
+      pad.appendChild(el('div', { class: 'ai-way ai-way-2' }, '或者自己貼（API 不通時走這條）'));
 
       pad.appendChild(el('div', { class: 'ai-note' },
         '把商品背面的營養成分表拍照或打字，連同這段提示詞一起丟給任何 AI，' +
@@ -905,6 +1085,7 @@ export default {
     return () => {
       for (const p of st.photos) URL.revokeObjectURL(p.url);
       st.photos = [];
+      dropLabelPhotos();
       dropSheet();
       clear(root);
     };

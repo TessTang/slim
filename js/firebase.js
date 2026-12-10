@@ -27,12 +27,64 @@ import { firestoreErrorText } from './fberrors.js';
 const SDK = 'https://www.gstatic.com/firebasejs/13.2.0';
 
 async function loadSdk() {
-  const [app, auth, firestore] = await Promise.all([
+  const [app, auth, firestore, appCheck] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
     import(`${SDK}/firebase-auth.js`),
     import(`${SDK}/firebase-firestore.js`),
+    import(`${SDK}/firebase-app-check.js`),
   ]);
-  return { app, auth, firestore };
+  return { app, auth, firestore, appCheck };
+}
+
+// reCAPTCHA Enterprise（主控台現名 Fraud Defense）的 site key。
+// 這不是機密：它必然出現在送到瀏覽器的 JS 裡，保護來自「綁定網域」而不是保密。
+// 真正的機密是本機開發的 debug token，那個東西一個字都不會進這個 repo（見下面）。
+const RECAPTCHA_SITE_KEY = '6LdWJkQuAAAAAEdBX0mG6kpkPEYLq9DIufiv6qe-';
+const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
+
+// 為什麼需要 App Check：Firebase 的 web 金鑰只「指認專案」，不授權
+// （官方原文 "API keys ... not for authorization"）。而 repo 是公開的，
+// 任何人抓走 firebase-config.js 就能用這個專案打 Gemini、花 Tess 的額度。
+// Firestore 有安全規則加 uid 擋得住，Gemini 沒有「資料屬於誰」的概念，只能在門口擋。
+// 2026-11-02 起 AI Logic 已自動全面強制，無有效 token 就是 403 PERMISSION_DENIED。
+//
+// 這支刻意不往外拋：App Check 建不起來（reCAPTCHA 被擋、網域沒註冊）只該讓 AI 打不通，
+// 不可以連帶弄死開機與資料同步——那比 AI 用不了嚴重得多。
+function initAppCheck(sdk, app) {
+  const host = (typeof location === 'object' && location && location.hostname) || '';
+  try {
+    if (LOCAL_HOSTS.includes(host)) {
+      // 官方做法：設成布林 true，SDK 自己在 Console 印一個 token 出來。
+      // **刻意不寫任何 token 字串**——這是旗標不是 token，所以公開 repo 裡沒有機密。
+      self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+      console.info(
+        '[Slim] 本機開發模式：App Check 走 debug token。'
+        + '下面 SDK 會印一行 "App Check debug token: ..."，'
+        + '把那串貼到 Firebase 主控台 → App Check → 應用程式 → 你的 Web app → 管理 debug 權杖，'
+        + '登記之後這台電腦才打得通 Gemini。清掉瀏覽器資料會換一組，要重新登記。',
+      );
+    }
+    return sdk.appCheck.initializeAppCheck(app, {
+      provider: new sdk.appCheck.ReCaptchaEnterpriseProvider(RECAPTCHA_SITE_KEY),
+      isTokenAutoRefreshEnabled: true,
+    });
+  } catch (err) {
+    console.warn('[Slim] App Check 起不來，AI 會打不通（資料同步不受影響）：', err);
+    return null;
+  }
+}
+
+// AI 橋接要拿到同一顆 app 才附得上 App Check 權杖，而 app 只在 probeAuth 裡建一次。
+// 所以在這裡記住它，讓 js/screens/ai.js 問得到。沒開機過就是 null。
+let activeApp = null;
+
+// 給 AI 橋接（契約 §0 的 D）用：回 { app, ai } 或 null。
+// 這一層只管「把 SDK 跟 app 交出去」，模型、schema 與錯誤處理都在 D 那邊——
+// 核心 A 不該知道 Gemini 的事。
+export async function loadAi() {
+  if (!activeApp) return null;
+  const ai = await import(`${SDK}/firebase-ai.js`);
+  return { app: activeApp, ai };
 }
 
 // 開機唯一允許走的路徑。初始化 app 與 auth、消化 redirect 回來的結果、
@@ -40,6 +92,9 @@ async function loadSdk() {
 export async function probeAuth(config) {
   const sdk = await loadSdk();
   const app = sdk.app.initializeApp(config);
+  // App Check 要在任何其他 Firebase 使用之前初始化，所以排在 getAuth 前面。
+  initAppCheck(sdk, app);
+  activeApp = app;
   const auth = sdk.auth.getAuth(app);
 
   // 從 signInWithRedirect 跳回來時，結果在這裡領。領不到不是錯，照常往下探測。

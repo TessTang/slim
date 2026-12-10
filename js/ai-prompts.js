@@ -909,3 +909,117 @@ export function payloadToFoods(payload, choices, existingFoods) {
   if (errors.length) return { ok: false, errors };
   return { ok: true, foods };
 }
+
+/* ---------- 走 API 那條路（S3）：全部純函式，不碰 DOM、不碰 SDK ---------- */
+
+// 沒有 Firebase app 可用時用這個當 code，分類器才分得出是哪一種失敗。
+export const NO_APP_CODE = 'slim/no-firebase-app';
+
+// 單次請求總大小上限 20MB，圖片會被縮到最大 3072×3072（規格 §4.5）。
+export const MAX_INLINE_BYTES = 20 * 1024 * 1024;
+
+// responseSchema 的欄位名就是 validateFoodLabel 認的那幾個，一字不差——
+// 兩邊都照契約 §7 抄，對不起來就是這裡寫錯了。
+// Schema 由呼叫端注入（執行期是 firebase-ai.js 那一顆），所以這支測得起來。
+// 13.2.0 的 ObjectSchema.toJSON 實測語意：properties 裡沒列進 optionalProperties 的
+// 全部變成 required ⇒ 這裡一個 optional 都不給，標示上沒有的那一欄要 AI 明寫 null。
+export function foodLabelResponseSchema(Schema) {
+  const column = (desc) => Schema.object({
+    description: desc,
+    nullable: true,
+    properties: {
+      kcal: Schema.number({ description: '熱量 kcal。標示印的是 kJ 就除以 4.184 再填。' }),
+      protein: Schema.number({ description: '蛋白質公克。' }),
+      fat: Schema.number({ description: '只取「脂肪」那一列。飽和脂肪與反式脂肪是子列，不可以加進來。' }),
+      carb: Schema.number({ description: '只取「碳水化合物」那一列。糖是子列，不可以加進來。' }),
+      sodium: Schema.number({ description: '鈉，毫克。標示沒印就填 null。', nullable: true }),
+    },
+  });
+
+  return Schema.object({
+    description: '一張營養標示讀出來的結果。',
+    properties: {
+      type: Schema.string({ description: '固定字串 food_label。' }),
+      items: Schema.array({
+        description: '一個商品一筆。一張照片裡有好幾個商品就給好幾筆。',
+        items: Schema.object({
+          properties: {
+            name: Schema.string({ description: '商品名稱。' }),
+            brand: Schema.string({ description: '品牌。看不出來就填 null。', nullable: true }),
+            serving_grams: Schema.number({ description: '「每一份量 X 公克」的 X。飲料標每 100 毫升的填 null。', nullable: true }),
+            serving_label: Schema.string({ description: '一份叫什麼，例如「個」「包」「ml」。', nullable: true }),
+            servings_per_pack: Schema.number({ description: '「本包裝含 Y 份」的 Y。', nullable: true }),
+            per_100g: column('每 100 公克那一欄。標示上沒有就整個填 null，不要自己換算。'),
+            per_serving: column('每份那一欄。標示上沒有就整個填 null，不要自己換算。'),
+          },
+        }),
+      }),
+      notes: Schema.string({ description: '一兩句：哪個數字模糊看不清、或你做過什麼單位換算。沒有就空字串。' }),
+    },
+  });
+}
+
+// FileReader 給的 data URL 切成 Gemini 要的 inlineData。切不開回 null，
+// 由呼叫端擋下——不要送一包形狀不對的東西上去換一個看不懂的 400。
+export function dataUrlToInline(dataUrl) {
+  const m = /^data:([^;,]+);base64,([A-Za-z0-9+/=]*)$/.exec(String(dataUrl == null ? '' : dataUrl));
+  if (!m || !m[2]) return null;
+  return { inlineData: { mimeType: m[1], data: m[2] } };
+}
+
+// base64 還原成原始位元組數。用長度換算，不解碼。
+function base64Bytes(b64) {
+  const s = String(b64 || '');
+  const pad = s.endsWith('==') ? 2 : (s.endsWith('=') ? 1 : 0);
+  return Math.max(0, Math.floor(s.length * 3 / 4) - pad);
+}
+
+// 超過上限要在送出前就講。回 null 代表可以送。
+export function inlineBudgetError(parts, limitBytes) {
+  const list = Array.isArray(parts) ? parts : [];
+  const bytes = list.reduce(
+    (n, p) => n + base64Bytes(p && p.inlineData && p.inlineData.data), 0);
+  if (bytes <= limitBytes) return null;
+  const mb = v => (v / 1048576).toFixed(1);
+  return `照片總共 ${mb(bytes)}MB，超過一次能送的 ${mb(limitBytes)}MB。先刪掉一張，或改用拍小一點的。`;
+}
+
+// AI 打不通的時候要講得出「她現在能做什麼」。分這幾種是因為每一種對應不同的動作，
+// 其餘一律歸到最後一條——分再細她也只能改用貼的。
+// 錯誤形狀照 13.2.0 實測：AIError 有 .code（例 fetch-error），HTTP 狀態在
+// .customErrorData.status。
+const FALLBACK_TAIL = '你還可以用下面那條路：複製提示詞、貼到別的 AI，再把它回的 JSON 貼回來。';
+
+export function classifyAiError(err, opts) {
+  const o = opts || {};
+  const code = err && err.code ? String(err.code) : '';
+  const status = err && err.customErrorData ? Number(err.customErrorData.status) : NaN;
+  const raw = String((err && err.message) || err || '');
+
+  if (o.online === false) {
+    return { kind: 'offline', text: '現在連不上網路，所以問不到 AI。' + FALLBACK_TAIL };
+  }
+  if (code === NO_APP_CODE) {
+    return {
+      kind: 'no-app',
+      text: '這台裝置還沒接上 Firebase（沒登入、或設定檔不在），所以不能直接問 AI。' + FALLBACK_TAIL,
+    };
+  }
+  if (status === 403) {
+    return {
+      kind: 'denied',
+      text: 'Google 拒絕了這次請求（403）。本機開發要先把 Console 印出來的 App Check debug token '
+        + '登記到 Firebase 主控台；正式網域要確認 reCAPTCHA 的網域設定。' + FALLBACK_TAIL,
+    };
+  }
+  if (status === 429) {
+    return { kind: 'quota', text: '這一下子問太多次了（429），等一會兒再按。' + FALLBACK_TAIL };
+  }
+  if (code === 'api-not-enabled') {
+    return { kind: 'api-off', text: 'Firebase AI Logic 這個 API 還沒啟用。' + FALLBACK_TAIL };
+  }
+  return {
+    kind: 'other',
+    text: '問 AI 失敗：' + (raw || '沒有錯誤訊息') + '。' + FALLBACK_TAIL,
+  };
+}
