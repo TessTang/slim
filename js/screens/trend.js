@@ -3,6 +3,7 @@ import { SOURCES } from '../schema.js';
 import { addDays, dateRange, dayTotals, kcalCeiling, movingAverage, measuredTdee } from '../nutrition.js';
 import { TK, SANS } from '../tokens.js';
 import { card, sunkInput, pill } from '../skin.js';
+import { viewPref, setViewPref } from '../view-prefs.js';
 
 const E = el;
 
@@ -353,18 +354,27 @@ export default {
   label: '趨勢',
 
   async mount(container, ctx) {
+    // 從別頁帶著指標進來（ctx.params.metric）＝把偏好設成那個指標，之後一律從偏好讀。
+    // 不先寫進偏好的話會有幽靈：app.params 不會被 setDate 清掉，所以切日期時指標會跳回
+    // 「當初帶進來的那個」，而不是她後來手動選的那個。
+    const wanted = ctx.params && ctx.params.metric;
+    if (wanted && METRICS.some((m) => m.id === wanted)) setViewPref('trend.metric', wanted);
+
     const state = {
-      range: '30',
+      // 「自訂」刻意不記：它的起訖日屬於某一次的查看，記了範圍名稱卻記不住起訖，
+      // 會變成膠囊寫著自訂、圖上卻是最近 30 天。所以上次停在自訂時回退成 30 日。
+      range: viewPref('trend.range', '30', ['7', '14', '30', '90']),
       from: addDays(ctx.date, -29),
       to: ctx.date,
-      metric: (ctx.params && ctx.params.metric) || 'weight',
-      girth: 'waistCm',
+      metric: viewPref('trend.metric', 'weight', METRICS.map((m) => m.id)),
+      girth: viewPref('trend.girth', 'waistCm', GIRTHS.map((g) => g.key)),
       days: [],
       metrics: [],
     };
 
     function applyRange(id) {
       state.range = id;
+      if (id !== 'custom') setViewPref('trend.range', id);
       const spec = RANGES.find((r) => r.id === id);
       if (spec && spec.days) {
         state.to = ctx.date;
@@ -532,7 +542,7 @@ export default {
           return E('button', {
             type: 'button', 'aria-pressed': String(selected),
             dataset: { metric: m.id },
-            onclick: () => { state.metric = m.id; render(); },
+            onclick: () => { state.metric = m.id; setViewPref('trend.metric', m.id); render(); },
             style: chipStyle(selected),
           }, m.label);
         }));
@@ -545,7 +555,7 @@ export default {
           return E('button', {
             type: 'button', 'aria-pressed': String(selected),
             dataset: { girth: gg.key },
-            onclick: () => { state.girth = gg.key; render(); },
+            onclick: () => { state.girth = gg.key; setViewPref('trend.girth', gg.key); render(); },
             style: chipStyle(selected),
           }, gg.label);
         }));

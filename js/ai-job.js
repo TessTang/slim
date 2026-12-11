@@ -1,0 +1,102 @@
+// 一次 AI 問答的狀態住在這裡，不住在畫面裡。
+//
+// 為什麼要有這個檔：切日期走 index.html 的 setDate() → mountScreen()，畫面模組整支重新
+// mount，`st` 全部重新初始化。在那之前送出去的請求還在跑，但收到的結果會寫進一個已經沒
+// 人看的 st ⇒ 她等了一到三分鐘的報告就這樣不見了，而 Gemini 那邊早就算完了。
+//
+// 搬到模組層之後，切日期、切分頁、在畫面之間來回都不影響。
+// ⚠️ **重新整理或關掉 app 仍然會斷**——fetch 的壽命綁在這個網頁上，要活過重新整理得搬進
+// Service Worker，那是另一個量級的工程。這件事在按鈕旁邊寫給她看，不讓她自己猜。
+//
+// 同時只有一個任務在跑（畫面那顆鈕本來就擋連按），所以 job 只有一格。
+// 但「結果」有兩格：估算與營養標示回的 JSON（reply）跟期間報告（report）是兩塊互不相干
+// 的產出——按了報告不該把還沒匯入的 JSON 弄掉。
+//
+// 持久化由呼叫端決定（startAiJob 的 persist）。目前只有報告會寫：它是唯讀的散文，留著
+// 隔天還看得到；估算的 JSON 刻意不留，不然關掉再開會冒出一份來路不明的待匯入資料。
+
+const PERSIST_PREFIX = 'slim:aiResult:';
+const SLOTS = ['reply', 'report'];
+
+const job = { kind: null, asking: false, error: null, at: 0 };
+const results = { reply: null, report: null };
+const listeners = new Set();
+let loaded = false;
+
+function emit() {
+  listeners.forEach((fn) => {
+    try { fn(); } catch (err) { console.warn('ai-job 通知失敗', err); }
+  });
+}
+
+function loadOnce() {
+  if (loaded) return;
+  loaded = true;
+  for (const slot of SLOTS) {
+    try {
+      const raw = localStorage.getItem(PERSIST_PREFIX + slot);
+      if (!raw) continue;
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj.text === 'string') results[slot] = obj;
+    } catch (err) {
+      // 無痕模式或上一版寫壞的 JSON。讀不回來就是沒有上次的結果，不該讓畫面掛掉。
+    }
+  }
+}
+
+export function aiJob() {
+  return { kind: job.kind, asking: job.asking, error: job.error, at: job.at };
+}
+
+export function aiResult(slot) {
+  loadOnce();
+  return results[slot] || null;
+}
+
+export function setAiResult(slot, value, opts) {
+  loadOnce();
+  results[slot] = value || null;
+  if (opts && opts.persist) {
+    try {
+      if (value) localStorage.setItem(PERSIST_PREFIX + slot, JSON.stringify(value));
+      else localStorage.removeItem(PERSIST_PREFIX + slot);
+    } catch (err) {
+      // 寫不進去就只活在這次開著的期間，不是錯誤。
+    }
+  }
+  emit();
+}
+
+export function clearAiJobError() {
+  if (!job.error) return;
+  job.error = null;
+  emit();
+}
+
+// work 是個 thunk，所以「讀 store 組提示詞」也算在「正在問」裡面，鈕不會在讀檔時還能按。
+// classify 由呼叫端給：這個檔不該知道 Gemini 的錯誤長什麼樣。
+export async function startAiJob({ kind, slot, meta, work, classify, persist }) {
+  if (job.asking) return false;
+  job.kind = kind || null;
+  job.asking = true;
+  job.error = null;
+  job.at = Date.now();
+  emit();
+  try {
+    const text = await work();
+    job.asking = false;
+    setAiResult(slot, { text, meta: meta || null, at: Date.now() }, { persist });
+  } catch (err) {
+    job.error = classify ? classify(err)
+      : { text: (err && err.message) ? err.message : String(err) };
+  } finally {
+    job.asking = false;
+    emit();
+  }
+  return true;
+}
+
+export function onAiJobChange(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}

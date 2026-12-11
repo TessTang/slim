@@ -18,6 +18,9 @@ import {
   dataUrlToInline, inlineBudgetError, classifyAiError,
   NO_APP_CODE, MAX_INLINE_BYTES, AI_OPTIONS,
 } from '../ai-prompts.js';
+import {
+  aiJob, aiResult, setAiResult, startAiJob, clearAiJobError, onAiJobChange,
+} from '../ai-job.js';
 
 // 規格 §4.2c：官方 get-started 範例用的就是這顆，而且支援圖片輸入。
 // 延遲不滿意再換 gemini-3.8-flash，改這一行就好。三條 API 路共用同一顆。
@@ -200,9 +203,13 @@ export default {
       note: '',
       periodDays: 14,
       prompt: '',
-      // 期間分析報告回來的散文。只拿來顯示與複製，不寫 store、不進 localStorage。
+      // 期間分析報告回來的散文。不寫 store；會留在這台裝置的 localStorage（見 ai-job.js）。
       report: '',
+      reportMeta: null,
       reply: '',
+      // 這份 JSON 是問的時候哪一天／哪一餐的，匯入要照它走而不是照畫面現在停的日期。
+      replyMeta: null,
+      replyAt: 0,
       errors: null,
       parseError: null,
       pending: null,
@@ -293,6 +300,7 @@ export default {
         st.labelPhotos.push({ file: f, url: URL.createObjectURL(f) });
       }
       st.aiError = null;
+      clearAiJobError();
       render();
     }
 
@@ -356,36 +364,52 @@ export default {
 
     // 三條路共用的外殼：擋連按、清掉上一次的錯、失敗一律走 classifyAiError。
     // prompt 是個 thunk，所以讀 store 的那段也算在「正在問」裡面，鈕不會在讀檔時還能按。
-    async function runAsk({ photos, prompt, schema, take }) {
+    //
+    // 任務本身交給 ai-job.js 跑：切日期會把這支畫面整個重建（見那邊的檔頭），寫在 st 裡
+    // 的進行中狀態與結果都會跟著不見，而請求早就送出去了。結果由下面那個訂閱抄回 st。
+    function runAsk({ kind, slot, meta, photos, prompt, schema, persist }) {
       if (st.asking) return;
-      st.asking = true;
-      st.aiError = null;
       st.errors = null;
       st.parseError = null;
-      render();
-
-      let taken = false;
-      try {
-        const text = await askGemini({ photos, prompt: await prompt(), schema });
-        st.asking = false;
-        taken = true;
-        take(text);
-      } catch (err) {
-        st.aiError = classifyAiError(err, {
+      clearAiJobError();
+      return startAiJob({
+        kind, slot, meta, persist,
+        work: async () => askGemini({ photos, prompt: await prompt(), schema }),
+        classify: err => classifyAiError(err, {
           online: typeof navigator === 'object' && navigator ? navigator.onLine : true,
-        });
-      } finally {
-        st.asking = false;
-        if (!taken) render();
-      }
+        }),
+      });
     }
 
+    // 把 ai-job.js 的現況抄回 st，所以 render 完全不用知道任務住在別的地方。
+    // 回傳「有沒有新的 JSON 結果」——有的話呼叫端要跑一次 parse()。
+    //
     // 回來的東西照原樣放進那個 textarea：她看得到 AI 到底回了什麼、改得動，
     // 而且接下來走的是跟人工貼版**完全同一條**驗證（parse → validatePayload）。
     // responseSchema 管得了形狀，管不了「脂肪 900 公克」。
-    function takeAsReply(text) {
-      st.reply = text;
-      parse();
+    function syncFromJob() {
+      const j = aiJob();
+      st.asking = j.asking;
+      st.aiError = j.error;
+
+      const rep = aiResult('report');
+      st.report = rep ? rep.text : '';
+      st.reportMeta = rep ? rep.meta : null;
+
+      const rp = aiResult('reply');
+      if (rp && rp.at !== st.replyAt) {
+        // 只在「真的有新結果」時覆蓋 textarea。不加這個判斷，每次 render 都會把她
+        // 手改的字蓋回 AI 原本那一版。
+        st.reply = rp.text;
+        st.replyMeta = rp.meta;
+        st.replyAt = rp.at;
+        return true;
+      }
+      if (!rp && st.replyAt) {
+        st.replyAt = 0;
+        st.replyMeta = null;
+      }
+      return false;
     }
 
     function askAi() {
@@ -394,12 +418,15 @@ export default {
         return;
       }
       return runAsk({
+        kind: 'label',
+        slot: 'reply',
+        // 標示匯入進的是食物庫，跟日期無關，所以 meta 不帶日期。
+        meta: { kind: 'label' },
         photos: st.labelPhotos,
         // 提示詞用同一支 buildFoodLabelPrompt()：子列陷阱那幾條兩條路都需要，
         // 不複製一份出來各自漂移。
         prompt: async () => buildFoodLabelPrompt(),
         schema: foodLabelResponseSchema,
-        take: takeAsReply,
       });
     }
 
@@ -411,6 +438,11 @@ export default {
         return;
       }
       return runAsk({
+        kind: 'estimate',
+        slot: 'reply',
+        // 問的時候是哪一天、哪一餐要跟著結果走：她可能在等的時候切日期，而匯入必須
+        // 寫回「她問的那一天」，不是她後來切過去的那一天。
+        meta: { kind: 'estimate', date: st.date, meal: st.meal },
         photos: st.photos,
         prompt: async () => {
           const { day, totals } = await loadDay(st.date);
@@ -420,13 +452,19 @@ export default {
           });
         },
         schema: mealEstimateResponseSchema,
-        take: takeAsReply,
       });
     }
 
     // 期間分析報告。純文字、沒有照片、不寫資料庫——它回的是給人讀的散文，不是 JSON。
     function askReport() {
       return runAsk({
+        kind: 'report',
+        slot: 'report',
+        // 報告沒有匯入動作，但它看的是哪一段期間必須跟著結果走——不然切了日期回來，
+        // 畫面上那份報告就不知道是在講哪幾天。
+        meta: { date: st.date, periodDays: st.periodDays },
+        // 唯讀的散文，留在這台裝置上隔天還看得到。估算的 JSON 刻意不留。
+        persist: true,
         photos: [],
         prompt: async () => {
           const from = addDays(st.date, -(st.periodDays - 1));
@@ -440,7 +478,6 @@ export default {
           });
         },
         schema: null,
-        take: (text) => { st.report = text; render(); },
       });
     }
 
@@ -449,6 +486,7 @@ export default {
       st.parseError = null;
       // 上一次「直接問 AI」失敗的那塊要收掉：她已經改走貼的了，留著只會誤導。
       st.aiError = null;
+      clearAiJobError();
       st.pending = null;
       st.pendingFoods = null;
       st.fixes = null;
@@ -469,8 +507,19 @@ export default {
 
       // 形狀先扶正（只回一串食物、或把食物攤在最外層都還救得回來），
       // 營養數字照樣進嚴格驗證。扶正了什麼要讓她看到，不可以默默改。
-      const fixed = coerceEnvelope(parsed.payload, { date: st.date, meal: st.meal });
+      // 日期來源：AI 估算的那一份照 meta（她問的時候那一天），人工貼進來的照畫面。
+      const m = st.replyMeta;
+      const base = (m && m.kind === 'estimate' && m.date)
+        ? { date: m.date, meal: m.meal }
+        : { date: st.date, meal: st.meal };
+      const fixed = coerceEnvelope(parsed.payload, base);
       st.fixes = fixed.fixes;
+      // 兩個日期不一樣就一定要講出來。不講的話她會以為寫進畫面上停的那一天。
+      if (base.date !== st.date) {
+        st.fixes = [
+          `這份是你在 ${base.date} 問的估算，所以會寫進 ${base.date}（畫面現在停在 ${st.date}）`,
+        ].concat(st.fixes);
+      }
 
       const checked = validatePayload(fixed.payload);
       if (!checked.ok) {
@@ -548,6 +597,7 @@ export default {
         toast(`已寫進食物庫：新增 ${added} 筆、更新 ${updated} 筆。`, 'info');
         st.pendingFoods = null;
         st.reply = '';
+        setAiResult('reply', null);
         st.errors = null;
         st.parseError = null;
         // 這幾張照片的任務結束了，當場釋放，不留在記憶體裡等下一次。
@@ -571,6 +621,7 @@ export default {
         toast(`已寫入 ${items.length} 筆到 ${payload.date} 的${mealLabel(payload.meal)}。`, 'info');
         st.pending = null;
         st.reply = '';
+        setAiResult('reply', null);
         st.errors = null;
         st.parseError = null;
       } catch (err) {
@@ -903,13 +954,21 @@ export default {
 
       pad.appendChild(el('div', { class: 'ai-note', id: 'ai-est-privacy' },
         '這一條送出去的只有上面那份指令裡的數字，一張照片都不會送。' +
-        '回來的報告只顯示在這一屏，不寫進資料庫；重新載入就沒了，要留就先複製。'));
+        '回來的報告不寫進你的飲食紀錄，只留在這台裝置上；切日期、切分頁都不會弄掉它，' +
+        '但重新載入或關掉 app，還在跑的那一次就救不回來了。'));
 
       appendAiError(pad, 'ai-est-aierror');
 
       if (!st.report) return;
+      // 報告活得比這支畫面久，所以一定要標出它看的是哪幾天——否則切過日期之後，
+      // 畫面上停在 12/10 而手上這份其實是 12/11 問的，她無從分辨。
+      const rm = st.reportMeta;
+      const span = (rm && rm.date && rm.periodDays)
+        ? `${addDays(rm.date, -(rm.periodDays - 1))} ～ ${rm.date}`
+        : null;
       pad.appendChild(el('div', { class: 'ai-cap' },
-        `AI 的報告 · ${st.report.length} 字 · 只顯示在這裡，沒有寫進資料庫`));
+        `AI 的報告 · ${st.report.length} 字` + (span ? ` · 看的是 ${span}` : '') +
+        ' · 留在這台裝置上，沒有上傳'));
       // 原樣顯示：這個專案沒有建置流程、不加依賴，所以不轉譯 markdown，
       // 換行與縮排靠 white-space:pre-wrap 保住。
       pad.appendChild(el('div', { class: 'ai-report', id: 'ai-report' }, st.report));
@@ -922,7 +981,7 @@ export default {
         }, '複製報告全文'),
         el('button', {
           class: 'ai-btn', id: 'ai-report-clear', type: 'button',
-          onclick: () => { st.report = ''; render(); },
+          onclick: () => { setAiResult('report', null, { persist: true }); },
         }, '清掉'),
       ));
     }
@@ -1261,9 +1320,18 @@ export default {
         ));
     }
 
+    // 這次 mount 之前就有的結果要接回來（她切了日期又切回來，或關掉 app 再開）。
+    if (syncFromJob()) parse();
+    // 之後的變化（正在問、問完了、失敗了）也要跟著動——任務不住在這支畫面裡。
+    const stopJobWatch = onAiJobChange(() => {
+      if (syncFromJob()) parse();   // 有新的 JSON 回來就走原本那條驗證＋預覽
+      else render();
+    });
+
     render();
     // 離開畫面就把照片與圖的 blob URL 全部釋放——不留任何照片在記憶體裡。
     return () => {
+      stopJobWatch();
       for (const p of st.photos) URL.revokeObjectURL(p.url);
       st.photos = [];
       dropLabelPhotos();

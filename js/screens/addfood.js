@@ -9,6 +9,7 @@ import { el, clear, fmt, gauge, numberStepper, toast } from '../ui.js';
 import { TK, SANS, MONO, COND } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle } from '../skin.js';
 import { rankFoods, splitFoodsByUse, isOneOff, ONCE_PREFIX } from '../foodlist.js';
+import { viewPref, setViewPref } from '../view-prefs.js';
 
 const SOURCE_OPTIONS = [
   { key: 'label', label: '營養標示' },
@@ -48,7 +49,8 @@ export default {
     let query = '';
     // 這三個要宣告在第一次呼叫 rank 之前：rank 會寫 rareCount，let 在那之前碰它會擲 TDZ，
     // 而那是在 mount 裡面 ⇒ 整個「打食物」畫面會變成「mount 失敗」。
-    let showRare = false;       // 「很少吃」那一段展開了沒（只有沒在搜尋時才分段）
+    // 展開了沒要活過切日期（mount 會整支重跑，原因見 view-prefs.js 檔頭）。
+    let showRare = viewPref('addfood.showRare', false, [true, false]);
     let rareCount = 0;          // 收起來的有幾樣，給那顆展開鈕用
     let rareFrom = -1;          // hits 裡從第幾個開始是很少吃的（-1＝沒分段）
     let hits = rank(foods, query);
@@ -258,6 +260,7 @@ export default {
           dataset: { testid: 'rare-toggle' },
           onclick: () => {
             showRare = !showRare;
+            setViewPref('addfood.showRare', showRare);
             hits = rank(foods, query);
             highlight = hits.length ? 0 : -1;
             renderResults();

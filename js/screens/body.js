@@ -2,6 +2,7 @@ import { el, clear, fmt, toast } from '../ui.js';
 import { SOURCES } from '../schema.js';
 import { TK, SANS, MONO } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
+import { viewPref, setViewPref } from '../view-prefs.js';
 
 const E = el;
 
@@ -175,7 +176,8 @@ export default {
 
   async mount(container, ctx) {
     const state = {
-      source: 'gym',
+      // 看哪一台磅秤要活過切日期（mount 會整支重跑，原因見 view-prefs.js 檔頭）。
+      source: viewPref('body.source', 'gym', ['gym', 'home']),
       formOpen: false,
       formSource: 'gym',
       formDate: ctx.date,
@@ -236,7 +238,7 @@ export default {
             role: 'tab',
             'aria-selected': String(selected),
             dataset: { machine: id },
-            onclick: () => { state.source = id; render(); },
+            onclick: () => { state.source = id; setViewPref('body.source', id); render(); },
             style: {
               flex: '1', border: '0', borderRadius: '14px', fontFamily: SANS, cursor: 'pointer',
               textAlign: 'left', padding: '10px 12px',
@@ -386,6 +388,7 @@ export default {
               await ctx.store.setMetric(parseDraft());
               state.formOpen = false;
               state.source = state.formSource;
+              setViewPref('body.source', state.formSource);
               await load();
               render();
               toast('已存入 ' + SOURCES[state.formSource] + ' ' + state.formDate, 'ok');
