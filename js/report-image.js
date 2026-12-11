@@ -96,34 +96,46 @@ function foodHeight(rows) {
   return h;
 }
 
+// 一格要多高：照著那張照片自己的長寬比算，contain 才不會兩側留一大片空白。
+// 上下界是防呆用的：全景或極直的照片仍會留邊，但不會把整張報告拉成離譜的長條。
+// 上限刻意取 4:3——手機直拍就是 3:4，取小一點會讓最常見的那種照片左右留白。
+function cellH(img, w) {
+  const iw = (img && (img.naturalWidth || img.width)) || 0;
+  const ih = (img && (img.naturalHeight || img.height)) || 0;
+  const ratio = iw && ih ? ih / iw : 0.86;
+  return Math.round(w * Math.min(4 / 3, Math.max(0.55, ratio)));
+}
+
 // 照片格子：1 張就只放一張大的，不把整欄排滿（她指名的）。
-function photoGrid(count) {
+function photoGrid(photos) {
+  const list = photos || [];
+  const count = list.length;
   const inner = COL_R - 40;
   const gap = 14;
   if (count <= 0) return { cells: [], cols: 1, cw: inner, ch: 0, gap };
-  if (count === 1) return { cells: [{ c: 0, r: 0, span: 2 }], cols: 1, cw: inner, ch: 250, gap };
+  if (count === 1) return { cells: [{ c: 0, r: 0, span: 2, h: cellH(list[0], inner) }], cols: 1, cw: inner, ch: 250, gap };
   const cw = (inner - gap) / 2;
   const ch = Math.round(cw * 0.86);
   const cells = [];
   let i = 0;
   // 3 張與 5 張：第一張橫跨兩格，剩下的成對——不然會留一個孤零零的空格。
   if (count === 3 || count === 5) {
-    cells.push({ c: 0, r: 0, span: 2, h: Math.round(inner * 0.52) });
+    cells.push({ c: 0, r: 0, span: 2, h: cellH(list[0], inner) });
     i = 1;
   }
   let r = cells.length ? 1 : 0;
   let c = 0;
   for (; i < count; i += 1) {
-    cells.push({ c, r, span: 1 });
+    cells.push({ c, r, span: 1, h: cellH(list[i], cw) });
     c += 1;
     if (c === 2) { c = 0; r += 1; }
   }
   return { cells, cols: 2, cw, ch, gap };
 }
 
-function photoHeight(count) {
-  if (count <= 0) return 0;
-  const g = photoGrid(count);
+function photoHeight(photos) {
+  if (!photos || !photos.length) return 0;
+  const g = photoGrid(photos);
   let bottom = 0;
   for (const cell of g.cells) {
     const h = cell.h || g.ch;
@@ -189,7 +201,7 @@ export function renderDailyReport(data) {
   const sideRows = sideRowsOf(data);
 
   const leftH = H_DUO + 18 + foodHeight(rows);
-  const photoH = photoHeight(photos.length);
+  const photoH = photoHeight(photos);
   const rightH = (photoH ? photoH + 18 : 0) + sideHeight(sideRows);
   const bodyH = Math.max(leftH, rightH);
   const H = Math.max(H_MIN, PAD + H_HEAD + bodyH + PAD);
@@ -393,11 +405,11 @@ function drawFood(ctx, x, y, rows, totals) {
 
 /* ── 今日照片。只有一張就只畫一張，不排滿。 ── */
 function drawPhotos(ctx, x, y, photos) {
-  const h = photoHeight(photos.length);
+  const h = photoHeight(photos);
   card(ctx, x, y, COL_R, h);
   text(ctx, '今 日 照 片', x + 20, y + 42, { font: F(700, 23), color: TK.ink });
 
-  const g = photoGrid(photos.length);
+  const g = photoGrid(photos);
   const top0 = y + 20 + 44;
   photos.forEach((img, i) => {
     const cell = g.cells[i];
@@ -406,12 +418,13 @@ function drawPhotos(ctx, x, y, photos) {
     const ch = cell.h || g.ch;
     const px = x + 20 + (cell.span === 2 ? 0 : cell.c * (g.cw + g.gap));
     const py = top0 + cellTop(g, cell);
-    drawCover(ctx, img, px, py, cw, ch);
+    drawContain(ctx, img, px, py, cw, ch);
   });
 }
 
-// 置中裁切，不變形。
-function drawCover(ctx, img, x, y, w, h) {
+// 整張放進格子裡，不裁切也不變形（2026-12-11 Tess：直式的便當照上下被切掉）。
+// 格子的高度已經照長寬比算過，所以多數情況下這裡幾乎不會留邊。
+function drawContain(ctx, img, x, y, w, h) {
   ctx.save();
   roundRect(ctx, x, y, w, h, R_SOFT);
   ctx.clip();
@@ -420,7 +433,7 @@ function drawCover(ctx, img, x, y, w, h) {
   const iw = img.naturalWidth || img.width;
   const ih = img.naturalHeight || img.height;
   if (iw && ih) {
-    const scale = Math.max(w / iw, h / ih);
+    const scale = Math.min(w / iw, h / ih);
     const dw = iw * scale;
     const dh = ih * scale;
     ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);

@@ -145,7 +145,7 @@ const CSS = `
 .ai-thumbs { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
 .ai-thumb { position:relative; aspect-ratio:1/1; border-radius:12px; overflow:hidden;
   background:var(--card-sunk); }
-.ai-thumb img { width:100%; height:100%; object-fit:cover; display:block; }
+.ai-thumb img { width:100%; height:100%; object-fit:contain; display:block; }
 .ai-thumb button { position:absolute; top:4px; right:4px; width:26px; height:26px; border:0;
   border-radius:999px; background:var(--ink); color:var(--paper); font-family:inherit;
   font-size:14px; font-weight:700; line-height:26px; padding:0; cursor:pointer; }
