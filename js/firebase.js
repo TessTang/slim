@@ -60,7 +60,9 @@ function initAppCheck(sdk, app) {
       console.info(
         '[Slim] 本機開發模式：App Check 走 debug token。'
         + '下面 SDK 會印一行 "App Check debug token: ..."，'
-        + '把那串貼到 Firebase 主控台 → App Check → 應用程式 → 你的 Web app → 管理 debug 權杖，'
+        // 「偵錯符記」是繁中主控台對 debug token 的翻譯。這裡照抄畫面上的字，
+        // 寫「debug 權杖」她會在選單裡找不到（2026-12-11 實際發生過）。
+        + '把那串貼到 Firebase 主控台 → App Check → 應用程式 → slim 那列右邊的三點 → 管理偵錯符記，'
         + '登記之後這台電腦才打得通 Gemini。清掉瀏覽器資料會換一組，要重新登記。',
       );
     }
