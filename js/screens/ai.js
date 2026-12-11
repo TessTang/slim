@@ -13,7 +13,7 @@ import {
   parseAiReply, coerceEnvelope, validatePayload, payloadToDayItems,
   isFoodLabelReply, payloadToFoods,
   foodLabelResponseSchema, dataUrlToInline, inlineBudgetError, classifyAiError,
-  NO_APP_CODE, MAX_INLINE_BYTES,
+  NO_APP_CODE, MAX_INLINE_BYTES, AI_OPTIONS,
 } from '../ai-prompts.js';
 
 // 規格 §4.2c：官方 get-started 範例用的就是這顆，而且支援圖片輸入。
@@ -334,7 +334,8 @@ export default {
         }
         const { ai, app } = hand;
         const model = ai.getGenerativeModel(
-          ai.getAI(app, { backend: new ai.GoogleAIBackend() }),
+          // AI_OPTIONS 帶的 useLimitedUseAppCheckTokens 不是可有可無：少了它一律 401（見那邊的註解）。
+          ai.getAI(app, { backend: new ai.GoogleAIBackend(), ...AI_OPTIONS }),
           {
             model: LABEL_MODEL,
             generationConfig: {

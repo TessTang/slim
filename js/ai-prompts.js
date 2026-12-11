@@ -913,6 +913,16 @@ export function payloadToFoods(payload, choices, existingFoods) {
 /* ---------- 走 API 那條路（S3）：全部純函式，不碰 DOM、不碰 SDK ---------- */
 
 // 沒有 Firebase app 可用時用這個當 code，分類器才分得出是哪一種失敗。
+// getAI 的選項。放在這裡而不是寫死在畫面那支裡，是為了測得到——
+// 這一個布林值決定 app 能不能用，而它錯的時候「看起來」像登記出了問題。
+//
+// 2026-12-11 實測（同一支探針、同一把 debug token，唯一變因就是這個值）：
+//   true  → Gemini 正常回覆
+//   false → 401 Firebase App Check token is invalid
+// 這個專案的 AI Logic 強制要求**單次使用**（replay protection）的 App Check 權杖，
+// 一般權杖會被判無效。SDK 的差別是 getLimitedUseToken() 與 getToken()。
+export const AI_OPTIONS = { useLimitedUseAppCheckTokens: true };
+
 export const NO_APP_CODE = 'slim/no-firebase-app';
 
 // 單次請求總大小上限 20MB，圖片會被縮到最大 3072×3072（規格 §4.5）。
@@ -994,8 +1004,9 @@ export function classifyAiError(err, opts) {
   const o = opts || {};
   const code = err && err.code ? String(err.code) : '';
   const raw = String((err && err.message) || err || '');
-  // customErrorData.status 是正規管道，但 2026-12-11 實測：App Check 被拒時
-  // 它是 undefined，狀態碼只出現在訊息字串裡的「[ 401 ]」。退路就從原文撈。
+  // customErrorData.status 是正規管道，2026-12-11 實測它確實給得出 401。
+  // 從訊息原文撈只是退路：我一開始誤以為它是 undefined（其實是我只認 403、
+  // 根本沒走到那個分支），留著當保險，但不要把它當成主要來源。
   const fromData = err && err.customErrorData ? Number(err.customErrorData.status) : NaN;
   const inText = raw.match(/\[\s*(\d{3})\s*\]/);
   const status = Number.isFinite(fromData) ? fromData : (inText ? Number(inText[1]) : NaN);
