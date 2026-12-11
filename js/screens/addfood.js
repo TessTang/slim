@@ -51,6 +51,7 @@ export default {
     // 而那是在 mount 裡面 ⇒ 整個「打食物」畫面會變成「mount 失敗」。
     // 展開了沒要活過切日期（mount 會整支重跑，原因見 view-prefs.js 檔頭）。
     let showRare = viewPref('addfood.showRare', false, [true, false]);
+    let scrollToRare = false;   // 只在「剛剛按下展開」的那一次為真
     let rareCount = 0;          // 收起來的有幾樣，給那顆展開鈕用
     let rareFrom = -1;          // hits 裡從第幾個開始是很少吃的（-1＝沒分段）
     let hits = rank(foods, query);
@@ -69,7 +70,14 @@ export default {
     const root = E('div', { style: { background: TK.paper, color: TK.ink, fontFamily: SANS, minHeight: '100%' } });
     const headEl = E('div', {});
     const searchEl = E('div', {});
-    const resultsEl = E('div', { dataset: { testid: 'results' }, style: Object.assign(cardFlush(), { overflowY: 'auto', maxHeight: '38vh' }) });
+    // position: relative 是載重的，不是裝飾：下面兩處捲動都拿子元素的 offsetTop 跟
+    // 這個容器的 scrollTop 比，而 offsetTop 是相對 offsetParent 算的。沒有 relative
+    // 的話 offsetParent 會是 body（2026-12-11 實測），兩個基準差了「容器離頁面頂端
+    // 多遠」那一段，於是每次都多捲那麼多、直接捲到底。
+    const resultsEl = E('div', {
+      dataset: { testid: 'results' },
+      style: Object.assign(cardFlush(), { overflowY: 'auto', maxHeight: '38vh', position: 'relative' }),
+    });
     const detailEl = E('div', { dataset: { testid: 'detail' } });
     const newFoodEl = E('div', { dataset: { testid: 'newfood' } });
     root.append(headEl, searchEl, resultsEl, detailEl, newFoodEl);
@@ -198,8 +206,34 @@ export default {
         input));
     }
 
+    // 這顆鈕在展開時是一條分隔線（留在原地），沒展開時就是清單的最後一列。
+    function rareToggle() {
+      return E('button', {
+        type: 'button',
+        dataset: { testid: 'rare-toggle' },
+        onclick: () => {
+          showRare = !showRare;
+          setViewPref('addfood.showRare', showRare);
+          hits = rank(foods, query);
+          // 收起來的時候 hits 變短，原本的高亮可能落在範圍外。
+          if (highlight >= hits.length) highlight = hits.length ? hits.length - 1 : -1;
+          scrollToRare = showRare;
+          renderResults();
+        },
+        style: {
+          display: 'block', width: '100%', border: 'none', background: 'transparent',
+          color: TK.ink70, fontFamily: SANS, fontSize: '13px', letterSpacing: '1px',
+          padding: '12px 18px', cursor: 'pointer', textAlign: 'left',
+          borderBottom: showRare ? `1px solid ${TK.lineStrong}` : 'none',
+        },
+      }, showRare ? `收起很少吃的 ${rareCount} 樣 ▴` : `很少吃的還有 ${rareCount} 樣 ▾`);
+    }
+
     function renderResults() {
       clear(resultsEl);
+      // 索引 → 那一列的 DOM。不可以用 resultsEl.children[i] 回推：展開鈕就插在清單
+      // 中間，用位置算的話每一列都會差一格，鍵盤高亮會跳到別人身上。
+      const rowEls = [];
       if (!hits.length && !rareCount) {
         resultsEl.appendChild(E('div', { style: { padding: '14px 18px', fontSize: '14px', color: TK.ink62 } },
           query.trim() ? `食物庫沒有「${query.trim()}」，往下可以新增一筆。` : '食物庫還是空的，往下可以新增一筆。'));
@@ -210,6 +244,9 @@ export default {
           '最近 30 天都沒吃過庫裡的東西。按下面那顆可以把全部叫出來。'));
       }
       hits.forEach((f, i) => {
+        // 展開時那顆鈕要留在原地，很少吃的那幾列長在它下面（2026-12-11 Tess）。
+        // 放最後的話，點開的瞬間新項目會插在鈕上面、鈕被推出畫面，想收起來還得去追它。
+        if (rareFrom >= 0 && i === rareFrom) resultsEl.appendChild(rareToggle());
         const on = !!lineOf(f.id);
         const lit = i === highlight;
         // 名稱與營養摘要分成上下兩行。擠在同一條 flex 上的話，390 寬的手機會把
@@ -250,30 +287,24 @@ export default {
             },
           }, `${basisLabel(f)} ${n0(f.kcal)} kcal · 蛋白 ${n1(f.protein)} g · 用過 ${n0(f.useCount || 0)} 次`
             + (rareFrom >= 0 && i >= rareFrom ? ' · 很少吃' : '')));
+        rowEls.push(row);
         resultsEl.appendChild(row);
       });
-      // 展開鈕放在最後一列：放中間的話，它會擠掉 resultsEl.children 的索引，
-      // 鍵盤高亮就會對到別人身上（highlight 是 hits 的索引）。
-      if (rareCount) {
-        resultsEl.appendChild(E('button', {
-          type: 'button',
-          dataset: { testid: 'rare-toggle' },
-          onclick: () => {
-            showRare = !showRare;
-            setViewPref('addfood.showRare', showRare);
-            hits = rank(foods, query);
-            highlight = hits.length ? 0 : -1;
-            renderResults();
-          },
-          style: {
-            display: 'block', width: '100%', border: 'none', background: 'transparent',
-            color: TK.ink70, fontFamily: SANS, fontSize: '13px', letterSpacing: '1px',
-            padding: '12px 18px', cursor: 'pointer', textAlign: 'left',
-          },
-        }, showRare ? `收起很少吃的 ${rareCount} 樣 ▴` : `很少吃的還有 ${rareCount} 樣 ▾`));
+      // 沒展開（或搜尋中）的時候，鈕就是清單的最後一列。
+      if (rareCount && rareFrom < 0) resultsEl.appendChild(rareToggle());
+
+      // 剛按下展開：把視野往下帶到那顆鈕，讓第一個「很少吃」直接進畫面
+      // （2026-12-11 Tess 裁決：要帶過去，不要停在原地）。留 24px 上文，
+      // 她還看得到最後一個常吃的，知道自己捲到哪裡了。
+      if (scrollToRare) {
+        scrollToRare = false;
+        const btn = resultsEl.querySelector('[data-testid="rare-toggle"]');
+        if (btn) resultsEl.scrollTop = Math.max(0, btn.offsetTop - 24);
+        return;
       }
+
       // 不用 scrollIntoView，自己把高亮列拉進可視範圍。
-      const lit = resultsEl.children[highlight];
+      const lit = rowEls[highlight];
       if (lit) {
         const top = lit.offsetTop;
         const bottom = top + lit.offsetHeight;
