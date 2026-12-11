@@ -1,9 +1,11 @@
 // 屏 5 · AI 橋接。
-// 照片去哪裡，一個分頁一個答案，不要含混：
-//   估算、產出圖片 → 照片不離開這台裝置（估算只產文字提示詞，圖片是程式自己畫的）
-//   營養標示      → 「用 AI 讀照片」那顆鈕會把照片送到 Google 的 Gemini。
-//                   只進這一次請求，不落地、不寫資料庫（契約 §8）。
-//                   旁邊那條人工貼的路照舊，照片完全不經過程式。
+// 照片去哪裡，一個分頁一個答案，不要含混（2026-12-11 改寫：估算也接上 API 了）：
+//   估算 · 照片估熱量 → 「用 AI 估這張照片」那顆鈕會把照片送到 Google 的 Gemini。
+//                       只進那一次請求，不落地、不寫資料庫（契約 §8）。
+//   估算 · 期間分析報告 → 只送你的數字，一張照片都不送。回來的散文也不寫資料庫。
+//   產出圖片           → 照片不離開這台裝置（圖是程式自己畫的）。
+//   營養標示           → 「用 AI 讀照片」那顆鈕會把照片送到 Gemini，同上。
+// 三條 API 路旁邊那條人工貼的路照舊，一個字沒動，照片完全不經過程式。
 import { MEALS } from '../schema.js';
 import { el, clear, toast } from '../ui.js';
 import { dayTotals, addDays, measuredTdee, kcalCeiling } from '../nutrition.js';
@@ -12,13 +14,14 @@ import {
   buildPhotoPrompt, buildReportPrompt, buildFoodLabelPrompt,
   parseAiReply, coerceEnvelope, validatePayload, payloadToDayItems,
   isFoodLabelReply, payloadToFoods,
-  foodLabelResponseSchema, dataUrlToInline, inlineBudgetError, classifyAiError,
+  foodLabelResponseSchema, mealEstimateResponseSchema,
+  dataUrlToInline, inlineBudgetError, classifyAiError,
   NO_APP_CODE, MAX_INLINE_BYTES, AI_OPTIONS,
 } from '../ai-prompts.js';
 
 // 規格 §4.2c：官方 get-started 範例用的就是這顆，而且支援圖片輸入。
-// 延遲不滿意再換 gemini-3.8-flash，改這一行就好。
-const LABEL_MODEL = 'gemini-4-hydrogen';
+// 延遲不滿意再換 gemini-3.8-flash，改這一行就好。三條 API 路共用同一顆。
+const AI_MODEL = 'gemini-4-hydrogen';
 // 一張營養標示正面加背面就夠了，第三張留給「一次拍到兩個商品」。
 const MAX_LABEL_PHOTOS = 3;
 
@@ -88,6 +91,14 @@ const CSS = `
   box-shadow:inset 0 3px 6px rgba(31,45,61,.16);
   padding:12px; max-height:170px; overflow:auto; margin-top:10px; }
 .ai-note { font-size:13px; color:var(--ink-70); line-height:1.75; margin-top:8px; }
+/* 期間報告是給人讀的正文，不是指令傾印：所以字要夠大（契約 §8 的 14px 下限）、
+   行高要鬆、而且用內文字體不用等寬。沒有 markdown 轉譯器——這個專案沒有建置流程，
+   不加依賴，所以 ## 與 ** 原樣顯示，換行靠 pre-wrap 保住。 */
+.ai-report { font-family:var(--font-sans); font-size:14.5px; line-height:1.85; color:var(--ink);
+  white-space:pre-wrap; word-break:break-word;
+  background:var(--card-sunk); border:0; border-radius:var(--r-btn);
+  box-shadow:inset 0 3px 6px rgba(31,45,61,.16);
+  padding:14px; max-height:440px; overflow:auto; margin-top:10px; }
 /* 一段裡的兩條路。小標而不是分頁——退路要一直看得見，不能收在開關後面。 */
 .ai-way { font-size:12px; letter-spacing:2px; font-weight:700; color:var(--ink-70);
   padding-bottom:8px; }
@@ -189,6 +200,8 @@ export default {
       note: '',
       periodDays: 14,
       prompt: '',
+      // 期間分析報告回來的散文。只拿來顯示與複製，不寫 store、不進 localStorage。
+      report: '',
       reply: '',
       errors: null,
       parseError: null,
@@ -231,21 +244,24 @@ export default {
       await copy(st.prompt);
     }
 
-    async function copy(text) {
+    // opts.done 是成功的 toast 文字、opts.sel 是剪貼簿不給用時要選取哪一塊。
+    // 預設是「指令」那一塊；期間報告複製的是回覆，所以兩個都要換。
+    async function copy(text, opts) {
+      const o = opts || {};
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(text);
-          toast('指令已複製到剪貼簿。貼到任何 AI 對話裡，照片直接拖進去。', 'info');
+          toast(o.done || '指令已複製到剪貼簿。貼到任何 AI 對話裡，照片直接拖進去。', 'info');
           return;
         }
       } catch (err) {
         // 沒有剪貼簿權限就降級成手動複製，不要把錯誤丟給使用者。
       }
-      selectPrompt();
+      selectText(o.sel || '#ai-prompt');
     }
 
-    function selectPrompt() {
-      const pre = root.querySelector('#ai-prompt');
+    function selectText(sel) {
+      const pre = root.querySelector(sel);
       if (!pre) return;
       try {
         const range = document.createRange();
@@ -254,7 +270,7 @@ export default {
         sel.removeAllRanges();
         sel.addRange(range);
         if (document.execCommand && document.execCommand('copy')) {
-          toast('指令已複製到剪貼簿（降級路徑）。', 'info');
+          toast('已複製到剪貼簿（降級路徑）。', 'info');
           return;
         }
       } catch (err) {
@@ -263,7 +279,7 @@ export default {
       toast('這個瀏覽器不給程式用剪貼簿。指令全文已選取，請自己按 Ctrl+C 或長按複製。', 'alert');
     }
 
-    /* ---------- 營養標示：直接問 Gemini（人工貼的那條路一個字都沒動） ---------- */
+    /* ---------- 直接問 Gemini（三條路共用；人工貼的那條路一個字都沒動） ---------- */
 
     function addLabelPhotos(files) {
       const room = MAX_LABEL_PHOTOS - st.labelPhotos.length;
@@ -307,65 +323,125 @@ export default {
       });
     }
 
-    async function askAi() {
-      if (st.asking) return;
-      if (!st.labelPhotos.length) {
-        toast('先選一張營養標示的照片。', 'alert');
-        return;
+    // 送一次請求。三條路的差別只有三件事：送哪些照片、送哪支提示詞、要不要 responseSchema。
+    // schema 為 null 就是要散文（期間報告），**不可以**連帶把 responseMimeType 設成 JSON。
+    async function askGemini({ photos, prompt, schema }) {
+      const parts = await Promise.all((photos || []).map(p => fileToInline(p.file)));
+      const tooBig = inlineBudgetError(parts, MAX_INLINE_BYTES);
+      if (tooBig) throw new Error(tooBig);
+
+      const fb = await import('../firebase.js');
+      const hand = await fb.loadAi();
+      if (!hand) {
+        const err = new Error('沒有可用的 Firebase app');
+        err.code = NO_APP_CODE;
+        throw err;
       }
+      const { ai, app } = hand;
+      const model = ai.getGenerativeModel(
+        // AI_OPTIONS 帶的 useLimitedUseAppCheckTokens 不是可有可無：少了它一律 401（見那邊的註解）。
+        ai.getAI(app, { backend: new ai.GoogleAIBackend(), ...AI_OPTIONS }),
+        {
+          model: AI_MODEL,
+          // 13.2.0 實測：設了 responseSchema 而 mime 不是 application/json，建構 model
+          // 當場就擲 AIError(unsupported)。兩個要一起給，也要一起不給。
+          generationConfig: schema
+            ? { responseMimeType: 'application/json', responseSchema: schema(ai.Schema) }
+            : {},
+        },
+      );
+      const res = await model.generateContent([prompt, ...parts]);
+      return res.response.text();
+    }
+
+    // 三條路共用的外殼：擋連按、清掉上一次的錯、失敗一律走 classifyAiError。
+    // prompt 是個 thunk，所以讀 store 的那段也算在「正在問」裡面，鈕不會在讀檔時還能按。
+    async function runAsk({ photos, prompt, schema, take }) {
+      if (st.asking) return;
       st.asking = true;
       st.aiError = null;
       st.errors = null;
       st.parseError = null;
       render();
 
-      let handedToParse = false;
+      let taken = false;
       try {
-        const parts = await Promise.all(st.labelPhotos.map(p => fileToInline(p.file)));
-        const tooBig = inlineBudgetError(parts, MAX_INLINE_BYTES);
-        if (tooBig) throw new Error(tooBig);
-
-        const fb = await import('../firebase.js');
-        const hand = await fb.loadAi();
-        if (!hand) {
-          const err = new Error('沒有可用的 Firebase app');
-          err.code = NO_APP_CODE;
-          throw err;
-        }
-        const { ai, app } = hand;
-        const model = ai.getGenerativeModel(
-          // AI_OPTIONS 帶的 useLimitedUseAppCheckTokens 不是可有可無：少了它一律 401（見那邊的註解）。
-          ai.getAI(app, { backend: new ai.GoogleAIBackend(), ...AI_OPTIONS }),
-          {
-            model: LABEL_MODEL,
-            generationConfig: {
-              // 13.2.0 實測：設了 responseSchema 而 mime 不是這個，建構 model 當場就擲
-              // AIError(unsupported)。兩個要一起給。
-              responseMimeType: 'application/json',
-              responseSchema: foodLabelResponseSchema(ai.Schema),
-            },
-          },
-        );
-
-        // 提示詞用同一支 buildFoodLabelPrompt()：子列陷阱那幾條兩條路都需要，
-        // 不複製一份出來各自漂移。
-        const res = await model.generateContent([buildFoodLabelPrompt(), ...parts]);
-
-        // 回來的東西照原樣放進那個 textarea：她看得到 AI 到底回了什麼、改得動，
-        // 而且接下來走的是跟人工貼版**完全同一條**驗證（parse → validatePayload）。
-        // responseSchema 管得了形狀，管不了「脂肪 900 公克」。
-        st.reply = res.response.text();
+        const text = await askGemini({ photos, prompt: await prompt(), schema });
         st.asking = false;
-        handedToParse = true;
-        parse();
+        taken = true;
+        take(text);
       } catch (err) {
         st.aiError = classifyAiError(err, {
           online: typeof navigator === 'object' && navigator ? navigator.onLine : true,
         });
       } finally {
         st.asking = false;
-        if (!handedToParse) render();
+        if (!taken) render();
       }
+    }
+
+    // 回來的東西照原樣放進那個 textarea：她看得到 AI 到底回了什麼、改得動，
+    // 而且接下來走的是跟人工貼版**完全同一條**驗證（parse → validatePayload）。
+    // responseSchema 管得了形狀，管不了「脂肪 900 公克」。
+    function takeAsReply(text) {
+      st.reply = text;
+      parse();
+    }
+
+    function askAi() {
+      if (!st.labelPhotos.length) {
+        toast('先選一張營養標示的照片。', 'alert');
+        return;
+      }
+      return runAsk({
+        photos: st.labelPhotos,
+        // 提示詞用同一支 buildFoodLabelPrompt()：子列陷阱那幾條兩條路都需要，
+        // 不複製一份出來各自漂移。
+        prompt: async () => buildFoodLabelPrompt(),
+        schema: foodLabelResponseSchema,
+        take: takeAsReply,
+      });
+    }
+
+    // 餐點照片估算。照片用 st.photos——跟「產出圖片」分頁同一批，
+    // 本來就是同一餐的照片，選一次兩邊都用得到。
+    function askEstimate() {
+      if (!st.photos.length) {
+        toast('先選一張餐點的照片。', 'alert');
+        return;
+      }
+      return runAsk({
+        photos: st.photos,
+        prompt: async () => {
+          const { day, totals } = await loadDay(st.date);
+          return buildPhotoPrompt({
+            profile: ctx.profile, day, totals,
+            note: st.note, meal: st.meal, date: st.date,
+          });
+        },
+        schema: mealEstimateResponseSchema,
+        take: takeAsReply,
+      });
+    }
+
+    // 期間分析報告。純文字、沒有照片、不寫資料庫——它回的是給人讀的散文，不是 JSON。
+    function askReport() {
+      return runAsk({
+        photos: [],
+        prompt: async () => {
+          const from = addDays(st.date, -(st.periodDays - 1));
+          const [days, metrics] = await Promise.all([
+            ctx.store.listDays(from, st.date),
+            ctx.store.listMetrics(from, st.date),
+          ]);
+          return buildReportPrompt({
+            profile: ctx.profile, days, metrics,
+            measuredTdee: measuredTdee(days, metrics, Math.min(st.periodDays, 14)),
+          });
+        },
+        schema: null,
+        take: (text) => { st.report = text; render(); },
+      });
     }
 
     function parse() {
@@ -512,9 +588,7 @@ export default {
       root.appendChild(el('div', { class: 'ai-head' },
         el('div', { class: 'ai-h1' }, 'AI 橋接'),
         // 一句話交代這個分頁的照片會不會離開裝置。不是每個分頁都一樣，所以不能寫一句通用的。
-        el('div', { class: 'ai-sub' }, st.tab === 'label'
-          ? '營養標示可以按一顆鈕直接讓 AI 讀照片（照片會送出去、不存進資料庫），也可以自己貼。'
-          : '沒有後端，走剪貼簿。照片留在你手機裡，不會上傳、不會存進資料庫。'),
+        el('div', { class: 'ai-sub' }, subText()),
       ));
       root.appendChild(el('div', { class: 'ai-tabs' },
         tabBtn('estimate', '估算'),
@@ -534,6 +608,21 @@ export default {
       root.appendChild(sectionGenerate());
       root.appendChild(sectionPaste());
       root.appendChild(sectionDiff());
+    }
+
+    // 2026-12-11：估算也接上 API 了，所以「照片留在你手機裡」只剩「產出圖片」還成立。
+    // 四種情況四句話——寫一句通用的就一定有一種是說謊（契約 §8）。
+    function subText() {
+      if (st.tab === 'label') {
+        return '營養標示可以按一顆鈕直接讓 AI 讀照片（照片會送出去、不存進資料庫），也可以自己貼。';
+      }
+      if (st.tab === 'image') {
+        return '圖是程式自己畫的。照片留在你手機裡，不會上傳、不會存進資料庫。';
+      }
+      if (st.mode === 'report') {
+        return '期間分析報告按一顆鈕就問得到（只送數字，一張照片都不送），也可以自己貼。';
+      }
+      return '照片估熱量可以按一顆鈕直接讓 AI 讀照片（照片會送出去、不存進資料庫），也可以自己貼。';
     }
 
     function tabBtn(tab, label) {
@@ -691,7 +780,8 @@ export default {
 
     function sectionGenerate() {
       const wrap = el('div', {});
-      wrap.appendChild(el('div', { class: 'ai-sec ai-sec-1' }, '一 · 產生指令'));
+      wrap.appendChild(el('div', { class: 'ai-sec ai-sec-1' },
+        st.mode === 'photo' ? '一 · 把這一餐交給 AI' : '一 · 要一份期間分析報告'));
       const pad = el('div', { class: 'ai-pad' });
 
       pad.appendChild(el('div', { class: 'ai-seg' },
@@ -739,6 +829,14 @@ export default {
           '報告模式的回覆是給你讀的文字，不會寫進資料庫。只有「照片估熱量」的 JSON 回覆會進下面的差異預覽。'));
       }
 
+      // 兩條路放在同一段裡：上面「按一顆鈕」，下面「自己貼」。
+      // 下面那條是 API 打不通時的退路，所以**永遠展開、不收起來、不藏在任何開關後面**。
+      pad.appendChild(el('div', { class: 'ai-way ai-way-2' }, '直接問（快）'));
+      if (st.mode === 'photo') appendEstimateAsk(pad);
+      else appendReportAsk(pad);
+
+      pad.appendChild(el('div', { class: 'ai-way ai-way-2' }, '或者自己貼（API 不通時走這條）'));
+
       pad.appendChild(el('div', { class: 'ai-mt14' },
         el('button', { class: 'ai-btn-s', id: 'ai-gen', type: 'button', onclick: generate },
           '產生指令並複製')));
@@ -751,8 +849,94 @@ export default {
       return wrap;
     }
 
+    // 餐點照片那條：選照片 → 一顆鈕 → 回來的 JSON 進同一條驗證與差異預覽。
+    function appendEstimateAsk(pad) {
+      const file = on(el('input', {
+        id: 'ai-est-file', type: 'file', accept: 'image/*', multiple: true,
+        style: { display: 'none' },
+      }), 'change', e => {
+        addPhotos(e.target.files || []);
+        e.target.value = '';
+      });
+      pad.appendChild(file);
+      pad.appendChild(el('button', {
+        class: 'ai-pick', id: 'ai-est-pick', type: 'button',
+        onclick: () => file.click(),
+      }, st.photos.length
+        ? `再加一張（${st.photos.length}/${MAX_PHOTOS}）`
+        : '選這一餐的照片'));
+
+      if (st.photos.length) {
+        pad.appendChild(el('div', { class: 'ai-thumbs', id: 'ai-est-thumbs' },
+          ...st.photos.map((p, i) => el('div', { class: 'ai-thumb' },
+            el('img', { src: p.url, alt: `餐點照片 ${i + 1}` }),
+            el('button', {
+              type: 'button', 'aria-label': `刪掉照片 ${i + 1}`,
+              onclick: () => removePhoto(i),
+            }, '×')))));
+      }
+
+      pad.appendChild(el('div', { class: 'ai-mt10' },
+        disableIf(el('button', {
+          class: 'ai-btn-s', id: 'ai-est-ask', type: 'button', onclick: askEstimate,
+        }, st.asking ? '正在問 AI…' : '用 AI 估這張照片'), st.asking || !st.photos.length)));
+
+      // 她唯一會看到「照片離開這台裝置」的地方，所以講清楚，不含混。
+      pad.appendChild(el('div', { class: 'ai-note', id: 'ai-est-privacy' },
+        '按下去這幾張照片會送到 Google 的 Gemini 讀取：只進這一次請求，' +
+        '不存進資料庫、不留在這台裝置以外的地方。但它確實會離開這台裝置，' +
+        '而免費方案的內容 Google 可能用於改善產品並經人工審閱。不想送就用下面那條路。'));
+      pad.appendChild(el('div', { class: 'ai-note' },
+        '這幾張跟「產出圖片」分頁是同一批照片，選一次兩邊都用得到。'));
+
+      appendAiError(pad, 'ai-est-aierror');
+    }
+
+    // 期間報告那條：沒有照片、沒有 responseSchema，回來的是給人讀的散文。
+    function appendReportAsk(pad) {
+      pad.appendChild(el('div', { class: 'ai-mt10' },
+        // 實測這份報告要一到三分鐘（2026-12-11，才兩天資料就跑了 174 秒）。
+        // 只寫「正在問 AI…」她會以為當掉了，所以這一顆要自己把時間講出來。
+        disableIf(el('button', {
+          class: 'ai-btn-s', id: 'ai-report-go', type: 'button', onclick: askReport,
+        }, st.asking ? '正在寫報告…可能要一到三分鐘' : '直接問 AI 要這份報告'), st.asking)));
+
+      pad.appendChild(el('div', { class: 'ai-note', id: 'ai-est-privacy' },
+        '這一條送出去的只有上面那份指令裡的數字，一張照片都不會送。' +
+        '回來的報告只顯示在這一屏，不寫進資料庫；重新載入就沒了，要留就先複製。'));
+
+      appendAiError(pad, 'ai-est-aierror');
+
+      if (!st.report) return;
+      pad.appendChild(el('div', { class: 'ai-cap' },
+        `AI 的報告 · ${st.report.length} 字 · 只顯示在這裡，沒有寫進資料庫`));
+      // 原樣顯示：這個專案沒有建置流程、不加依賴，所以不轉譯 markdown，
+      // 換行與縮排靠 white-space:pre-wrap 保住。
+      pad.appendChild(el('div', { class: 'ai-report', id: 'ai-report' }, st.report));
+      pad.appendChild(el('div', { class: 'ai-acts' },
+        el('button', {
+          class: 'ai-btn', id: 'ai-report-copy', type: 'button',
+          onclick: () => copy(st.report, {
+            done: '報告全文已複製到剪貼簿。', sel: '#ai-report',
+          }),
+        }, '複製報告全文'),
+        el('button', {
+          class: 'ai-btn', id: 'ai-report-clear', type: 'button',
+          onclick: () => { st.report = ''; render(); },
+        }, '清掉'),
+      ));
+    }
+
+    // 打不通的時候要看得到錯在哪，而且被指回「改用貼的」那條路。
+    function appendAiError(pad, id) {
+      if (!st.aiError) return;
+      pad.appendChild(el('div', { class: 'ai-bad', id },
+        el('div', { class: 'ai-bad-h' }, '直接問 AI 這條路沒通'),
+        el('ul', {}, el('li', {}, st.aiError.text))));
+    }
+
     // 指令全文＋兩顆複製鈕。三個分頁共用同一塊，#ai-prompt 也只會有一份
-    // （一次只畫一個分頁），所以 selectPrompt 的降級路徑照樣選得到全文。
+    // （一次只畫一個分頁），所以 selectText 的降級路徑照樣選得到全文。
     function appendPrompt(pad, nextText) {
       if (!st.prompt) return;
       pad.appendChild(el('div', { class: 'ai-next', id: 'ai-next' }, nextText));
@@ -761,7 +945,7 @@ export default {
       pad.appendChild(el('pre', { class: 'ai-pre', id: 'ai-prompt' }, st.prompt));
       pad.appendChild(el('div', { class: 'ai-acts' },
         el('button', { class: 'ai-btn', id: 'ai-copy', type: 'button', onclick: () => copy(st.prompt) }, '再複製一次'),
-        el('button', { class: 'ai-btn', id: 'ai-select', type: 'button', onclick: selectPrompt }, '選取全文'),
+        el('button', { class: 'ai-btn', id: 'ai-select', type: 'button', onclick: () => selectText('#ai-prompt') }, '選取全文'),
       ));
     }
 
@@ -812,11 +996,7 @@ export default {
         '不存進資料庫、不留在這台裝置以外的地方。但它確實會離開這台裝置，' +
         '而免費方案的內容 Google 可能用於改善產品並經人工審閱。不想送就用下面那條路。'));
 
-      if (st.aiError) {
-        pad.appendChild(el('div', { class: 'ai-bad', id: 'ai-label-aierror' },
-          el('div', { class: 'ai-bad-h' }, '直接問 AI 這條路沒通'),
-          el('ul', {}, el('li', {}, st.aiError.text))));
-      }
+      appendAiError(pad, 'ai-label-aierror');
 
       pad.appendChild(el('div', { class: 'ai-way ai-way-2' }, '或者自己貼（API 不通時走這條）'));
 

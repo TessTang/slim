@@ -928,6 +928,54 @@ export const NO_APP_CODE = 'slim/no-firebase-app';
 // 單次請求總大小上限 20MB，圖片會被縮到最大 3072×3072（規格 §4.5）。
 export const MAX_INLINE_BYTES = 20 * 1024 * 1024;
 
+// 餐點估算的 responseSchema。欄位名就是 validateItem／validatePayload 認的那幾個，
+// 一字不差——兩邊都照契約 §7.1 抄，對不起來就是這裡寫錯了。
+//
+// 這支只管**形狀**（欄位在不在、是不是數字）。範圍（脂肪 0–300、kcal 0–5000…）
+// 一律還是 validatePayload 在擋：responseSchema 攔不住「脂肪 900 公克」。
+//
+// `meal` 與 `confidence` 刻意用 Schema.string 而不是 Schema.enumString，
+// 把合法值寫進 description 裡：SDK 的 enumString 只加 `enum`、不加 `format: "enum"`，
+// 而後端吃不吃這形狀**我沒打過、未實測**，為此換一個看不懂的 400 不值得。
+// 這兩個欄位本來就有人把關——`meal` 會被 coerceEnvelope 用畫面上選的那個蓋掉，
+// `confidence` 不在三選一裡 validateItem 就擋。
+export function mealEstimateResponseSchema(Schema) {
+  const g = (description) => Schema.number({ description });
+
+  return Schema.object({
+    description: '一張餐點照片估出來的結果。',
+    properties: {
+      type: Schema.string({ description: '固定字串 meal_estimate。' }),
+      date: Schema.string({ description: '這一餐記在哪一天，YYYY-MM-DD。照提示詞給的那個填。' }),
+      meal: Schema.string({
+        description: `記在哪一餐，只能是 ${MEAL_KEYS.join('、')} 其中之一。照提示詞給的那個填。`,
+      }),
+      items: Schema.array({
+        description: '照片裡的菜色**一樣一筆**。便當要拆成白飯、主菜、每一樣配菜，不可以只給一個合計。',
+        items: Schema.object({
+          properties: {
+            name: Schema.string({ description: '這一樣菜叫什麼。' }),
+            grams: g('這一樣的重量，公克。'),
+            kcal: g('這一樣的熱量 kcal，取你估的中位數。'),
+            kcal_low: g('熱量區間下界，必須小於或等於 kcal。'),
+            kcal_high: g('熱量區間上界，必須大於或等於 kcal。'),
+            protein: g('蛋白質公克。我在減脂，這一項請抓準。'),
+            fat: g('脂肪公克。'),
+            carb: g('碳水化合物公克。'),
+            sodium: Schema.number({ description: '鈉，毫克。估不出來就填 null。', nullable: true }),
+            confidence: Schema.string({
+              description: `你對這一筆份量的把握，只能是 ${CONFIDENCES.join('、')} 其中之一。`,
+            }),
+          },
+        }),
+      }),
+      notes: Schema.string({
+        description: '一兩句：哪幾樣的份量你最沒把握，以及這一餐對我今天剩下的額度有什麼影響。',
+      }),
+    },
+  });
+}
+
 // responseSchema 的欄位名就是 validateFoodLabel 認的那幾個，一字不差——
 // 兩邊都照契約 §7 抄，對不起來就是這裡寫錯了。
 // Schema 由呼叫端注入（執行期是 firebase-ai.js 那一顆），所以這支測得起來。
@@ -1032,7 +1080,13 @@ export function classifyAiError(err, opts) {
     };
   }
   if (status === 429) {
-    return { kind: 'quota', text: '這一下子問太多次了（429），等一會兒再按。' + FALLBACK_TAIL };
+    // 429 有兩種：她按太快，以及 Google 那邊塞車（2026-12-11 實測真的遇到，
+    // 原文是 "Gemini Developer API is overloaded"）。只寫第一種會讓她以為是自己的錯。
+    return {
+      kind: 'quota',
+      text: '這次沒排到（429）：可能是按太密集，也可能是 Google 那邊現在太忙。'
+        + '等一兩分鐘再按一次通常就過了。' + FALLBACK_TAIL,
+    };
   }
   if (code === 'api-not-enabled') {
     return { kind: 'api-off', text: 'Firebase AI Logic 這個 API 還沒啟用。' + FALLBACK_TAIL };
