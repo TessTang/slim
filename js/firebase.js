@@ -157,8 +157,18 @@ async function allOrFirstError(thunks) {
 export async function createFirestoreStore(handle) {
   const { sdk, app, auth, user } = handle;
   if (!user) throw new Error('createFirestoreStore 需要已經登入的使用者');
+  // 不給 tabManager 的話，預設是單分頁模式：離線快取同時只有一個分頁「持有」，
+  // 其他分頁要嘛等接手、要嘛退掉持久化（SDK 內建的訊息是 "Failed to obtain
+  // exclusive access to the persistence layer"）。改成多分頁模式就沒有這個搶法。
+  //
+  // ⚠️ 2026-12-11 實測更正：我原本說「第二個分頁會整頁空白」——**那是錯的**。
+  // 用舊寫法開兩個分頁做過受控實驗，兩邊都正常渲染（各 431 字），Console 也沒有
+  // 相關訊息。所以 2026-12-10 那次白畫面**不是這一行造成的**，原因仍然不明。
+  // 這個改法留著是因為它是官方給多分頁用的設定、代價極小，不是因為它修好了白畫面。
   const db = sdk.firestore.initializeFirestore(app, {
-    localCache: sdk.firestore.persistentLocalCache({}),
+    localCache: sdk.firestore.persistentLocalCache({
+      tabManager: sdk.firestore.persistentMultipleTabManager(),
+    }),
   });
   const F = sdk.firestore;
 
