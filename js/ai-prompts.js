@@ -993,8 +993,12 @@ const FALLBACK_TAIL = '你還可以用下面那條路：複製提示詞、貼到
 export function classifyAiError(err, opts) {
   const o = opts || {};
   const code = err && err.code ? String(err.code) : '';
-  const status = err && err.customErrorData ? Number(err.customErrorData.status) : NaN;
   const raw = String((err && err.message) || err || '');
+  // customErrorData.status 是正規管道，但 2026-12-11 實測：App Check 被拒時
+  // 它是 undefined，狀態碼只出現在訊息字串裡的「[ 401 ]」。退路就從原文撈。
+  const fromData = err && err.customErrorData ? Number(err.customErrorData.status) : NaN;
+  const inText = raw.match(/\[\s*(\d{3})\s*\]/);
+  const status = Number.isFinite(fromData) ? fromData : (inText ? Number(inText[1]) : NaN);
 
   if (o.online === false) {
     return { kind: 'offline', text: '現在連不上網路，所以問不到 AI。' + FALLBACK_TAIL };
@@ -1005,11 +1009,15 @@ export function classifyAiError(err, opts) {
       text: '這台裝置還沒接上 Firebase（沒登入、或設定檔不在），所以不能直接問 AI。' + FALLBACK_TAIL,
     };
   }
-  if (status === 403) {
+  // 401 與 403 都是「門口把你擋下來」。2026-12-11 實測拿到的是 401
+  // （訊息原文 "Firebase App Check token is invalid"），不是我原先從原始碼推的 403。
+  if (status === 401 || status === 403) {
     return {
       kind: 'denied',
-      text: 'Google 拒絕了這次請求（403）。本機開發要先把 Console 印出來的 App Check debug token '
-        + '登記到 Firebase 主控台；正式網域要確認 reCAPTCHA 的網域設定。' + FALLBACK_TAIL,
+      text: `Google 擋下了這次請求（${status}）：App Check 的權杖不被接受。`
+        + '本機開發要把 Console 印出來的 App Check debug token 貼到 Firebase 主控台 → '
+        + 'App Check → 應用程式 → slim 那列右邊的三點 → 管理偵錯符記，存檔後重整這一頁；'
+        + '正式網域則要確認 reCAPTCHA 的網域設定。' + FALLBACK_TAIL,
     };
   }
   if (status === 429) {
