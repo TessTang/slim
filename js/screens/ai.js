@@ -366,13 +366,17 @@ export default {
             : {},
         },
       );
+      // 斷線與逾時都沒有狀態碼可以分類，「送了多大、等了多久」是那時唯一有用的線索。
+      // 掛在錯誤上讓 classifyAiError 寫進她看得到的那句話裡。
+      const startedAt = Date.now();
       try {
         const res = await model.generateContent([prompt, ...parts]);
         return res.response.text();
       } catch (err) {
-        // 連線中途斷掉時沒有任何狀態碼可以分類，而「送了多大」正是那時唯一有用的線索。
-        // 掛在錯誤上讓 classifyAiError 寫進她看得到的那句話裡。
-        if (err && typeof err === 'object') err.sentBytes = inlineBytes(parts);
+        if (err && typeof err === 'object') {
+          err.sentBytes = inlineBytes(parts);
+          err.elapsedMs = Date.now() - startedAt;
+        }
         throw err;
       }
     }

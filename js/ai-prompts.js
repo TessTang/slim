@@ -1125,6 +1125,18 @@ export function inlineBudgetError(parts, limitBytes) {
 // .customErrorData.status。
 const FALLBACK_TAIL = '你還可以用下面那條路：複製提示詞、貼到別的 AI，再把它回的 JSON 貼回來。';
 
+// 斷線與逾時唯一有用的線索就是「送了多大、等了多久」。量不到就整句不提——
+// 寧可少講一句，也不要讓她看到 NaN。
+function sentNote(err) {
+  const mb = Number(err && err.sentBytes);
+  return Number.isFinite(mb) && mb > 0 ? `這次要送 ${(mb / 1048576).toFixed(1)}MB，` : '';
+}
+
+function waitNote(err) {
+  const ms = Number(err && err.elapsedMs);
+  return Number.isFinite(ms) && ms > 0 ? `（等了 ${Math.round(ms / 1000)} 秒）` : '';
+}
+
 export function classifyAiError(err, opts) {
   const o = opts || {};
   const code = err && err.code ? String(err.code) : '';
@@ -1165,17 +1177,27 @@ export function classifyAiError(err, opts) {
         + '等一兩分鐘再按一次通常就過了。' + FALLBACK_TAIL,
     };
   }
+  // 2026-12-16 實測：`Timeout has expired.` 這串**是 SDK 自己擲的**，不是 Google 回的。
+  // firebase-ai.js 13.2.0 的 makeRequest 開了一個 180000ms 的 AbortController，
+  // 時間到就 abort。所以它的意思是「請求活著，但三分鐘內沒跑完」——
+  // 跟 Failed to fetch（連線當場斷掉）是不同階段，給的建議也不一樣：
+  // 那邊是「換個訊號」，這邊是「少送一點」，因為撐得住三分鐘的連線不是訊號問題。
+  if (/Timeout has expired/i.test(raw) || (err && err.name === 'AbortError')) {
+    return {
+      kind: 'timeout',
+      text: `${sentNote(err)}等了三分鐘還沒回來，Firebase 就自己把這次請求收掉了${waitNote(err)}。`
+        + '照片越多、越大就越容易卡在這裡：先刪到剩一張再按一次；'
+        + '還是不行就改走下面那條貼的路，那條不用上傳。' + FALLBACK_TAIL,
+    };
+  }
   // 連線在半路斷掉：沒有回應、沒有狀態碼，SDK 只能原樣轉述瀏覽器的 fetch 失敗。
   // 三種瀏覽器三種講法（Chrome: Failed to fetch／Firefox: NetworkError／Safari: Load failed），
   // 所以三種都認。navigator.onLine 是 true 才會走到這裡——她的網路「看起來」是通的，
   // 所以必須講清楚這不是她做錯什麼，而且要給一個真的會變好的下一步。
   if (/Failed to fetch|NetworkError|Load failed|ERR_NETWORK|net::ERR/i.test(raw)) {
-    const mb = Number(err && err.sentBytes);
-    const size = Number.isFinite(mb) && mb > 0
-      ? `這次要送 ${(mb / 1048576).toFixed(1)}MB，` : '';
     return {
       kind: 'network',
-      text: `${size}照片送到一半連線就斷了，AI 那邊根本沒收到。`
+      text: `${sentNote(err)}照片送到一半連線就斷了，AI 那邊根本沒收到。`
         + '換個訊號好一點的地方、或改接 Wi-Fi 再按一次通常就過了；'
         + '照片多張時先刪到剩一張也會變好送。' + FALLBACK_TAIL,
     };
