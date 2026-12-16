@@ -1,6 +1,6 @@
 // AI 剪貼簿橋接：提示詞產生與 AI 回覆解析／驗證。
 // 純邏輯，不碰 DOM、不碰 store。照片永遠不進這裡，只走剪貼簿。
-import { MEALS } from './schema.js';
+import { MEALS, foodIdentityKey } from './schema.js';
 import { foodFromPortion } from './nutrition.js';
 
 const MEAL_KEYS = MEALS.map(m => m.key);
@@ -844,10 +844,9 @@ function inOptionalRange(v, range, at, errors) {
 }
 
 // 同名比對用的鍵。trim、小寫，全形半形不處理（契約 §2.5）。
-function foodKey(x) {
-  const norm = v => String(v == null ? '' : v).trim().toLowerCase();
-  return JSON.stringify([norm(x && x.name), norm(x && x.brand)]);
-}
+// 正規化搬去 schema.js 了（今天頁的「加入食物庫」要問同一件事）。
+// 這裡留一個名字是因為本檔有五處在用它，改名的 diff 會蓋掉真正的改動。
+const foodKey = foodIdentityKey;
 
 /* ---------- 轉成 Food ---------- */
 

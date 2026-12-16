@@ -1,7 +1,10 @@
 // 今日 · 主屏。雙軌量柱 + 真的表格。
 // 契約：.claude/architecture.md §2 store、§3 nutrition、§4 ui、§5 畫面。
-import { MEALS, SOURCES } from '../schema.js';
-import { dayTotals, mealTotals, kcalCeiling, proteinGap, scaleFood, addDays, todayKey } from '../nutrition.js';
+import { MEALS, SOURCES, copyDayItem, foodIdentityKey } from '../schema.js';
+import {
+  dayTotals, mealTotals, kcalCeiling, proteinGap, scaleFood, addDays, todayKey,
+  foodFromPortion, allowedBasis,
+} from '../nutrition.js';
 import { el, clear, fmt, gauge, numberStepper, toast } from '../ui.js';
 import { TK, SANS, MONO, COND } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
@@ -29,6 +32,9 @@ export default {
     let lastMetric = await latestWeight(ctx.store, ctx.date);
     let expanded = null;      // null | 'kcal' | 'protein'
     let editing = null;       // {mealKey, item} | null
+    // 「加入食物庫」要存成每 100 公克還是每份。只在表單開著的時候有意義，
+    // 所以跟 editing 一起歸零（openEdit 會重設）。
+    let editBasis = null;
     let alive = true;
     const isToday = () => ctx.date === todayKey(ctx.profile, new Date());
 
@@ -412,6 +418,65 @@ export default {
       toast(`已刪除 ${hit ? hit.name : '一筆'}`, 'info');
     }
 
+    // ---------- 吃一樣的 ----------
+    //
+    // 複製到**今天**，不是複製到畫面上停的那一天。這兩個常常不一樣：她會翻到
+    // 上週去找「上次那個便當」，而她要加的是今天這一餐。而且「今天」要問
+    // todayKey——凌晨兩點吃的宵夜算前一天（profile.dayRolloverHour 預設 4 點），
+    // 直接用 new Date() 的日期會把那一筆丟到明天去。
+    async function copyToToday(targetMeal) {
+      const { item } = editing;
+      const target = todayKey(ctx.profile, new Date());
+      const copy = copyDayItem(item);
+
+      // 讀新的那一份再寫：她可能在別的分頁加過東西，拿記憶體裡的 day 會蓋掉。
+      const fresh = await ctx.store.getDay(target);
+      fresh.meals[targetMeal] = (fresh.meals[targetMeal] || []).concat([copy]);
+      fresh.updatedAt = new Date().toISOString();
+      await ctx.store.setDay(target, fresh);
+
+      // 食物庫裡那一筆要記一次：分層（常吃／很少吃）就是靠 useCount 與
+      // lastUsedAt（契約 §2.5）。這次就好的東西不在庫裡，bumpFoodUse 會找不到。
+      if (item.foodId && foods.some((f) => f.id === item.foodId)) {
+        await ctx.store.bumpFoodUse(item.foodId);
+        foods = await ctx.store.listFoods();
+      }
+
+      if (target === ctx.date) day = await ctx.store.getDay(target);
+      editing = null;
+      editBasis = null;
+      render();
+      const label = (MEALS.find((m) => m.key === targetMeal) || {}).label || targetMeal;
+      toast(`已加到 ${fmt.dateShort(target)} 的${label}：${copy.name}`, 'info');
+    }
+
+    // ---------- 加入食物庫 ----------
+    //
+    // 撞名一律擋下，不覆蓋也不重複（2026-12-16 Tess 裁決 C）：這一筆的數字可能
+    // 是 AI 猜的，蓋掉她以前核對過的那一筆不會報錯，而之後每一次吃到它都算錯。
+    async function addItemToLibrary() {
+      const { item } = editing;
+      let food;
+      try {
+        food = foodFromPortion(item, { basis: editBasis });
+      } catch (err) {
+        toast(err && err.message ? err.message : String(err), 'error');
+        return;
+      }
+      // 讀新的：撞名的依據必須是按下去當下的食物庫，不是開表單當時的快照。
+      const fresh = await ctx.store.listFoods();
+      if (fresh.some((f) => foodIdentityKey(f) === foodIdentityKey(food))) {
+        toast(`食物庫裡已經有「${food.name}」了，這次沒有動它。要改就去食物庫自己改。`, 'error');
+        return;
+      }
+      await ctx.store.upsertFood(food);
+      foods = await ctx.store.listFoods();
+      editing = null;
+      editBasis = null;
+      render();
+      toast(`已加入食物庫：${food.name}`, 'info');
+    }
+
     // ---------- 改克數 ----------
     function editSheet() {
       const { mealKey, item } = editing;
@@ -480,10 +545,92 @@ export default {
         style: solidBtn(),
       }, '存起來');
 
-      return sheet(`改 ${item.name} 的份量`, close, body,
+      return sheet(`${item.name}`, close, body,
         E('div', { style: { display: 'flex', gap: '10px', marginTop: '16px' } },
           save,
-          E('button', { type: 'button', onclick: close, style: ghostBtn() }, '取消')));
+          E('button', { type: 'button', onclick: close, style: ghostBtn() }, '取消')),
+        copyBlock(item),
+        libraryBlock(item));
+    }
+
+    function editDivider() {
+      return E('div', { style: { height: '1px', background: TK.line, margin: '20px 0 14px' } });
+    }
+
+    function editNote(text) {
+      return E('div', { style: { fontSize: '13px', color: TK.ink62, lineHeight: '1.6', marginBottom: '10px' } }, text);
+    }
+
+    // 「吃一樣的」：五顆餐次鈕，按哪顆就複製到今天的那一餐。
+    // 不做「複製到某一天」——她講的是「加入今天的哪一餐」，多一個日期選擇器
+    // 只會讓這張表變成第二個「打食物」。
+    function copyBlock(item) {
+      const target = todayKey(ctx.profile, new Date());
+      return E('div', { dataset: { testid: 'edit-copy' } },
+        editDivider(),
+        sectionLabel('吃一樣的'),
+        editNote(target === ctx.date
+          ? `原封不動複製一筆（${n0(item.amount)} ${unitWord(item)}）到今天的：`
+          : `原封不動複製一筆（${n0(item.amount)} ${unitWord(item)}）到` +
+            `今天（${fmt.dateShort(target)}）的哪一餐——不是你現在看的 ${fmt.dateShort(ctx.date)}：`),
+        E('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px' } },
+          ...MEALS.map((m) => E('button', {
+            type: 'button',
+            dataset: { testid: 'copy-to-' + m.key },
+            onclick: () => copyToToday(m.key),
+            style: ghostBtn({ width: 'auto', padding: '8px 12px', fontSize: '14px' }),
+          }, m.label))));
+    }
+
+    // 「加入食物庫」：已經是庫裡的東西就不要再加一次（裁決 C 的另一面——
+    // 那會多出一筆同名的，而分層與使用次數會被切成兩半）。
+    function libraryBlock(item) {
+      const live = item.foodId ? foods.find((f) => f.id === item.foodId) : null;
+      const wrap = E('div', { dataset: { testid: 'edit-to-library' } },
+        editDivider(),
+        sectionLabel('加入食物庫'));
+
+      if (live) {
+        wrap.appendChild(editNote(
+          `這一筆就是食物庫裡的「${live.name}」，不用再加一次。` +
+          '要改它的數字請到「打食物」那一屏編輯。'));
+        return wrap;
+      }
+
+      const allowed = allowedBasis(item);
+      if (!editBasis || !allowed.includes(editBasis)) editBasis = allowed[0];
+
+      wrap.appendChild(editNote(allowed.length > 1
+        ? `把這一筆（${n0(item.amount)} ${unitWord(item)}）存成一樣新食物。要存成哪一種：`
+        : `把這一筆存成一樣新食物。用「${unitWord(item)}」記的東西不知道一份幾克，` +
+          '所以只能存成「每份」。'));
+
+      if (allowed.length > 1) {
+        wrap.appendChild(E('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' } },
+          basisChoice('per100g', '每 100 公克'),
+          basisChoice('perServing', `每份（這次的 ${n0(item.amount)} ${unitWord(item)} 算一份）`)));
+      }
+
+      wrap.appendChild(E('button', {
+        type: 'button',
+        dataset: { testid: 'to-library' },
+        onclick: addItemToLibrary,
+        style: solidBtn(),
+      }, '加入食物庫'));
+      return wrap;
+    }
+
+    function basisChoice(basis, label) {
+      const on = editBasis === basis;
+      return E('button', {
+        type: 'button',
+        'aria-pressed': on ? 'true' : 'false',
+        dataset: { testid: 'basis-' + basis },
+        onclick: () => { editBasis = basis; render(); },
+        style: on
+          ? solidBtn({ width: 'auto', padding: '8px 12px', fontSize: '14px' })
+          : ghostBtn({ width: 'auto', padding: '8px 12px', fontSize: '14px' }),
+      }, label);
     }
 
     function sheet(title, onClose, ...kids) {

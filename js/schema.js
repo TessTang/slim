@@ -53,6 +53,31 @@ export function newId(prefix = 'id') {
   return `${prefix}-${Date.now().toString(36)}-${idCounter.toString(36)}${rand}`;
 }
 
+// 食物庫的「同一樣東西」怎麼認：名稱＋品牌，去頭尾空白、不分大小寫。
+// 這是唯一一份答案——AI 橋接那邊的撞名檢查與今天頁的「加入食物庫」都問它。
+export function foodIdentityKey(x) {
+  const norm = (v) => String(v == null ? '' : v).trim().toLowerCase();
+  return JSON.stringify([norm(x && x.name), norm(x && x.brand)]);
+}
+
+// 「今天吃的跟上次一樣」：把某一筆 DayItem 複製成新的一筆。
+//
+// 看起來只是展開一個物件，但有兩個踩得到的地雷，所以寫成函式＋斷言：
+//   ① id 一定要換。不換的話今天頁那條刪除是 `filter(x => x.id !== id)`，
+//      刪一筆會把兩筆一起刪掉——而且是在兩個不同的日子裡。
+//   ② addedAt 要換成現在。沿用舊的會讓「今天幾點吃的」整個錯掉。
+// 其餘一個欄位都不動：DayItem 存的是絕對值快照（契約 §1），
+// 「我吃了一樣的東西」要的就是一樣的數字，不可以拿食物庫現在的值重算。
+// foodId 跟著留下來——它是之後「改份量」能等比換算的依據。
+export function copyDayItem(item, now) {
+  if (!item || typeof item !== 'object') throw new Error('沒有可以複製的項目');
+  return {
+    ...item,
+    id: newId('item'),
+    addedAt: nowIso(now),
+  };
+}
+
 export function emptyDay(date) {
   const meals = {};
   for (const key of MEAL_KEYS) meals[key] = [];
