@@ -65,6 +65,61 @@ export function scaleFood(food, amount, unit) {
   return out;
 }
 
+// scaleFood 的反函數：拿「我吃了 140 g，那一份是 125 kcal」反推成一筆 Food。
+//
+// 存在的理由是它有兩個呼叫端（AI 估算的預覽、今天頁的某一列），而它們算的是
+// 同一件事。各寫一份的話兩邊的乘除遲早漂移，而漂移的症狀是食物庫裡多一筆
+// 安靜錯掉的數字——不會報錯，只會讓之後每一次吃到它都算錯。
+//
+// 不回 id / useCount / lastUsedAt / updatedAt：那四個是 store 的事（契約 §2）。
+//
+// basis 是呼叫端選的，但不是兩個都永遠選得到：用「份」記的那一筆不知道一份幾克
+// （DayItem 沒有 servingGrams 這一欄），所以換不出每 100 公克。allowedBasis()
+// 回答「這一筆可以選哪些」，畫面拿它決定要畫幾顆按鈕。
+export function allowedBasis(item) {
+  return (item && item.unit === 'serving') ? ['perServing'] : ['per100g', 'perServing'];
+}
+
+export function foodFromPortion(item, opts) {
+  const it = item || {};
+  const o = opts || {};
+  const amount = Number(it.amount);
+  const unit = it.unit === 'serving' ? 'serving' : 'g';
+  // 今天頁的編輯表單早就有這條防呆，措辭沿用（js/screens/today.js）。
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error('份量要大於 0');
+
+  const allowed = allowedBasis({ unit });
+  const basis = allowed.includes(o.basis) ? o.basis : allowed[0];
+
+  // 快照的值要除以多少才變成「一個 basis 單位」的值。
+  //   g   + per100g    → 每 100 g：除以 amount/100
+  //   g   + perServing → 「我吃的這一份」就是一份：除以 1，一份等於 amount 克
+  //   份  + perServing → 除以份數
+  const divisor = unit === 'g'
+    ? (basis === 'per100g' ? amount / 100 : 1)
+    : amount;
+
+  const label = typeof it.servingLabel === 'string' && it.servingLabel.trim()
+    ? it.servingLabel.trim() : null;
+
+  const out = {
+    name: String(it.name || '').trim(),
+    brand: typeof it.brand === 'string' && it.brand.trim() ? it.brand.trim() : null,
+    basis,
+    // perServing 沒有份量名稱就顯示不出來（契約 §1 說必填），退路是「份」。
+    servingLabel: basis === 'perServing' ? (label || '份') : label,
+    // 「份」記的那一筆不知道一份幾克；克記的那一筆，一份就是我吃的那麼多克。
+    servingGrams: basis === 'perServing' && unit === 'g' ? amount : null,
+    sodium: Number.isFinite(it.sodium) ? r2(it.sodium / divisor) : null,
+    // 選下去就跳回我剛剛吃的那個份量，不用再打一次。
+    defaultAmount: basis === 'per100g' ? amount : (unit === 'g' ? 1 : amount),
+    defaultUnit: basis === 'per100g' ? 'g' : 'serving',
+    source: it.source,
+  };
+  for (const k of SCALE_KEYS) out[k] = r2((Number(it[k]) || 0) / divisor);
+  return out;
+}
+
 export function mealTotals(items) {
   const list = Array.isArray(items) ? items : [];
   const out = { kcal: 0, protein: 0, fat: 0, carb: 0, sodium: null, count: list.length };
