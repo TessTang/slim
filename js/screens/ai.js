@@ -13,7 +13,7 @@ import { renderDailyReport, ensureReportFont } from '../report-image.js';
 import {
   buildPhotoPrompt, buildReportPrompt, buildFoodLabelPrompt,
   parseAiReply, coerceEnvelope, validatePayload, payloadToDayItems,
-  isFoodLabelReply, payloadToFoods,
+  isFoodLabelReply, payloadToFoods, estimateFoodsPlan,
   foodLabelResponseSchema, mealEstimateResponseSchema,
   dataUrlToInline, inlineBudgetError, classifyAiError,
   NO_APP_CODE, MAX_INLINE_BYTES, AI_OPTIONS,
@@ -29,6 +29,9 @@ const AI_MODEL = 'gemini-4-hydrogen';
 const MAX_LABEL_PHOTOS = 3;
 
 const NOTE_SAMPLE = '圖片中的是便當，炸雞腿有去皮';
+// 沒拍照的時候那個欄位就是「我吃了什麼」，範例句也要換一句——
+// 刻意用她自己舉的那個例子，因為「含皮重」正是最容易算錯的寫法。
+const NOTE_SAMPLE_TEXT = '香蕉一根，含皮重 220 g';
 
 // 拍照當下多半就是在吃那一餐，預設跟著時段走。選錯一次就會把晚餐記進早餐。
 const MEAL_BY_HOUR = [
@@ -156,7 +159,10 @@ const CSS = `
   font-weight:700; padding:14px 0; letter-spacing:1px; margin-top:12px; }
 .ai-scroll { overflow-x:auto; margin-top:10px; }
 .ai-scroll .ai-tbl { margin-top:0; min-width:560px; }
-.ai-basis { display:flex; gap:6px; }
+.ai-basis { display:flex; gap:6px; flex-wrap:wrap; }
+/* 預覽裡逐筆的「存進食物庫」。勾選框要夠大顆——這是在手機上用拇指按的。 */
+.ai-chk { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+.ai-chk input { width:18px; height:18px; accent-color:var(--ink); cursor:pointer; }
 .ai-basis button { background:var(--card); color:var(--ink-70); border:1px solid var(--line-strong);
   border-radius:var(--r-btn); font-family:inherit; font-size:12px; font-weight:700;
   padding:6px 9px; letter-spacing:1px; cursor:pointer; white-space:nowrap; }
@@ -234,6 +240,7 @@ export default {
         st.prompt = buildPhotoPrompt({
           profile: ctx.profile, day, totals,
           note: st.note, meal: st.meal, date: st.date,
+          hasPhotos: st.photos.length > 0,
         });
       } else {
         const from = addDays(st.date, -(st.periodDays - 1));
@@ -430,11 +437,24 @@ export default {
       });
     }
 
+    // 「我打了什麼」。按鈕要不要變灰、提示詞走哪一岔、隱私那段怎麼寫，三處都問它。
+    const estimateNote = () => String(st.note || '').trim();
+
+    // 她在那個 textarea 打字時，那顆鈕要當場從灰變亮。不走 render 是因為 render 會
+    // 重建整個 textarea，游標就跳掉了——所以只動那顆鈕自己的 disabled。
+    function syncAskBtn() {
+      const btn = root.querySelector('#ai-est-ask');
+      if (!btn || st.asking) return;
+      btn.disabled = !st.photos.length && !estimateNote();
+    }
+
     // 餐點照片估算。照片用 st.photos——跟「產出圖片」分頁同一批，
     // 本來就是同一餐的照片，選一次兩邊都用得到。
+    // 2026-12-16：沒拍照、用打的也走這一條。照片與文字至少要有一樣——兩個都空的話
+    // 送出去只會拿回一筆瞎猜的數字，而那筆數字看起來跟真的估算一模一樣。
     function askEstimate() {
-      if (!st.photos.length) {
-        toast('先選一張餐點的照片。', 'alert');
+      if (!st.photos.length && !estimateNote()) {
+        toast('選一張餐點的照片，或在上面的補充說明打你吃了什麼。', 'alert');
         return;
       }
       return runAsk({
@@ -449,6 +469,7 @@ export default {
           return buildPhotoPrompt({
             profile: ctx.profile, day, totals,
             note: st.note, meal: st.meal, date: st.date,
+            hasPhotos: st.photos.length > 0,
           });
         },
         schema: mealEstimateResponseSchema,
@@ -538,6 +559,10 @@ export default {
         payload, items, day,
         before: totals,
         after: dayTotals(nextDay),
+        // 哪幾筆要存進食物庫、各自用哪個基準。沒有 key＝沒勾。
+        picks: {},
+        // 這一餐寫過了沒。寫過之後那顆鈕要變灰，不然她按第二次就寫了兩遍。
+        wroteMeal: false,
       };
       render();
     }
@@ -610,6 +635,44 @@ export default {
       }
     }
 
+    // 估算的那幾筆 → 食物庫。跟「寫入這一餐」完全獨立：各自一顆鈕、各自的完成狀態。
+    //
+    // 撞名不覆蓋也不重複（裁決 C）：標示那條路覆蓋是對的（包裝上印的是權威數字），
+    // 但這裡的數字是 AI 猜的，蓋掉她以前核對過的那一筆是只賺不賠的那種錯——
+    // 不會報錯，而之後每一次吃到它都算錯。
+    async function saveEstimateFoods() {
+      const p = st.pending;
+      if (!p || st.writing) return;
+      st.writing = true;
+      render();
+      try {
+        // 重新讀一次：撞名的依據必須是寫入當下的食物庫，不是預覽當時的快照。
+        const fresh = await ctx.store.listFoods();
+        const plan = estimateFoodsPlan(p.payload, p.picks, fresh);
+        if (plan.blocked.length) {
+          toast(`${plan.blocked.join('、')} 已經在食物庫裡了，這次沒有動它。` +
+            'AI 估的數字不會蓋掉你核對過的那一筆——要改就去食物庫自己改。', 'alert');
+        }
+        if (!plan.ok) {
+          if (plan.errors.length) toast(plan.errors.join('　'), 'alert');
+          return;
+        }
+        for (const food of plan.foods) await ctx.store.upsertFood(food);
+        toast(`已存進食物庫 ${plan.foods.length} 筆。`, 'info');
+        // 存好的那幾筆取消勾選：留著的話那顆鈕還是亮的，再按一次會被自己撞名擋下，
+        // 而那句「已經在食物庫裡了」會讓她以為剛剛沒存成功。
+        const done = new Set(plan.foods.map(f => f.name));
+        p.payload.items.forEach((it, i) => {
+          if (done.has(String((it && it.name) || '').trim())) delete p.picks[i];
+        });
+      } catch (err) {
+        toast('寫入食物庫失敗：' + (err && err.message ? err.message : String(err)), 'alert');
+      } finally {
+        st.writing = false;
+        render();
+      }
+    }
+
     async function commit() {
       if (!st.pending || st.writing) return;
       st.writing = true;
@@ -619,7 +682,9 @@ export default {
         const fresh = await ctx.store.getDay(payload.date);
         await ctx.store.setDay(payload.date, withItems(fresh, payload.meal, items));
         toast(`已寫入 ${items.length} 筆到 ${payload.date} 的${mealLabel(payload.meal)}。`, 'info');
-        st.pending = null;
+        // 預覽要留著：旁邊那顆「存進食物庫」是獨立的一件事，清掉 pending 等於把它收走。
+        // 改成記一個旗標——那顆鈕變灰，所以也不會按第二次寫兩遍。
+        st.pending.wroteMeal = true;
         st.reply = '';
         setAiResult('reply', null);
         st.errors = null;
@@ -673,7 +738,7 @@ export default {
       if (st.mode === 'report') {
         return '期間分析報告按一顆鈕就問得到（只送數字，一張照片都不送），也可以自己貼。';
       }
-      return '照片估熱量可以按一顆鈕直接讓 AI 讀照片（照片會送出去、不存進資料庫），也可以自己貼。';
+      return '照片估熱量可以按一顆鈕直接讓 AI 讀照片，也可以不拍照、直接打你吃了什麼（都會送出去、不存進資料庫），也可以自己貼。';
     }
 
     function tabBtn(tab, label) {
@@ -852,17 +917,25 @@ export default {
             dateInput()),
         ));
 
+        // 同一個欄位兩種身分：有照片時是補充說明，沒照片時它就是這一餐本身。
+        const sample = st.photos.length ? NOTE_SAMPLE : NOTE_SAMPLE_TEXT;
         const ta = on(el('textarea', {
-          class: 'ai-ta', id: 'ai-note', rows: '3', placeholder: NOTE_SAMPLE,
-        }), 'input', e => { st.note = e.target.value; });
+          class: 'ai-ta', id: 'ai-note', rows: '3', placeholder: sample,
+        }), 'input', e => {
+          st.note = e.target.value;
+          // 不整個 render：那會把游標從她正在打的字裡踢出去。只同步那顆鈕。
+          syncAskBtn();
+        });
         ta.value = st.note;
         pad.appendChild(el('div', { class: 'ai-mt12' },
           el('div', { class: 'ai-lab-row' },
-            el('span', { class: 'ai-lab' }, '我的補充說明（會原樣寫進指令）'),
+            el('span', { class: 'ai-lab' }, st.photos.length
+              ? '我的補充說明（會原樣寫進指令）'
+              : '我吃了什麼（沒拍照就打在這裡，會原樣寫進指令）'),
             el('button', {
               class: 'ai-mini', id: 'ai-note-sample', type: 'button',
-              title: NOTE_SAMPLE,
-              onclick: () => { st.note = NOTE_SAMPLE; render(); },
+              title: sample,
+              onclick: () => { st.note = sample; render(); },
             }, '填入範例句')),
           ta,
         ));
@@ -927,16 +1000,25 @@ export default {
             }, '×')))));
       }
 
+      // 按鈕的字跟著輸入走：有照片就是估照片，只打了字就是估那段字。
+      const askLabel = st.photos.length ? '用 AI 估這張照片' : '用 AI 估我打的這一餐';
       pad.appendChild(el('div', { class: 'ai-mt10' },
         disableIf(el('button', {
           class: 'ai-btn-s', id: 'ai-est-ask', type: 'button', onclick: askEstimate,
-        }, st.asking ? '正在問 AI…' : '用 AI 估這張照片'), st.asking || !st.photos.length)));
+        }, st.asking ? '正在問 AI…' : askLabel),
+          st.asking || (!st.photos.length && !estimateNote()))));
 
       // 她唯一會看到「照片離開這台裝置」的地方，所以講清楚，不含混。
+      // 沒有照片的時候送出去的是我打的那段字，不是照片——兩句話分開寫，
+      // 寫一句通用的就一定有一種情況是說謊（契約 §8）。
       pad.appendChild(el('div', { class: 'ai-note', id: 'ai-est-privacy' },
-        '按下去這幾張照片會送到 Google 的 Gemini 讀取：只進這一次請求，' +
-        '不存進資料庫、不留在這台裝置以外的地方。但它確實會離開這台裝置，' +
-        '而免費方案的內容 Google 可能用於改善產品並經人工審閱。不想送就用下面那條路。'));
+        st.photos.length
+          ? '按下去這幾張照片會送到 Google 的 Gemini 讀取：只進這一次請求，' +
+            '不存進資料庫、不留在這台裝置以外的地方。但它確實會離開這台裝置，' +
+            '而免費方案的內容 Google 可能用於改善產品並經人工審閱。不想送就用下面那條路。'
+          : '按下去會把你上面打的那段字送到 Google 的 Gemini：只進這一次請求，' +
+            '不存進資料庫。一張照片都不會送（你現在也沒選）。' +
+            '而免費方案的內容 Google 可能用於改善產品並經人工審閱。不想送就用下面那條路。'));
       pad.appendChild(el('div', { class: 'ai-note' },
         '這幾張跟「產出圖片」分頁是同一批照片，選一次兩邊都用得到。'));
 
@@ -1173,6 +1255,39 @@ export default {
       return wrap;
     }
 
+    // 這一筆要不要存進食物庫，以及要存成哪一種基準。
+    //
+    // 預設每 100 公克：這條路的 grams 是「真正吃進去的重量」，所以每 100 公克
+    // 換算到任何克數都準；而「每份」存的是「我這次吃的這麼多算一份」，
+    // 下次吃同樣一份才省事。兩個都有道理，所以讓她自己選，預設給通用的那個。
+    function saveFoodRow(i, it) {
+      const picks = st.pending.picks;
+      const on_ = picks[i] === 'per100g' || picks[i] === 'perServing';
+      const box = el('input', { type: 'checkbox', id: `ai-est-save-${i}` });
+      box.checked = on_;
+      box.addEventListener('change', () => {
+        if (box.checked) picks[i] = 'per100g'; else delete picks[i];
+        render();
+      });
+      const row = el('div', { class: 'ai-note ai-mt3' },
+        el('label', { class: 'ai-chk' }, box, el('span', {}, '存進食物庫')));
+      if (!on_) return row;
+      row.appendChild(el('div', { class: 'ai-basis ai-mt3' },
+        estBasisBtn(i, 'per100g', '每 100 公克'),
+        estBasisBtn(i, 'perServing', `每份（這次的 ${n0(it.grams)} g 算一份）`),
+      ));
+      return row;
+    }
+
+    function estBasisBtn(i, basis, label) {
+      return el('button', {
+        type: 'button',
+        id: `ai-est-basis-${i}-${basis}`,
+        'aria-pressed': st.pending.picks[i] === basis ? 'true' : 'false',
+        onclick: () => { st.pending.picks[i] = basis; render(); },
+      }, label);
+    }
+
     function basisBtn(i, basis, label, allowed) {
       const can = allowed.includes(basis);
       return disableIf(el('button', {
@@ -1264,7 +1379,7 @@ export default {
       pad.appendChild(el('div', { class: 'ai-cap' },
         `${payload.date} · ${mealLabel(payload.meal)} · 新增 ${items.length} 筆`));
 
-      const body = el('tbody', {}, ...payload.items.map(it => el('tr', {},
+      const body = el('tbody', {}, ...payload.items.map((it, i) => el('tr', {},
         el('td', {},
           it.name,
           el('div', { class: 'ai-note ai-mt3' },
@@ -1272,7 +1387,8 @@ export default {
             `把握 ${CONF_LABEL[it.confidence] || '未標'}`),
           el('div', { class: 'ai-note ai-mt3' },
             `脂肪 ${n1(it.fat).toFixed(1)} g · 碳水 ${n1(it.carb).toFixed(1)} g · ` +
-            `鈉 ${it.sodium == null ? '未估' : n0(it.sodium) + ' mg'}`)),
+            `鈉 ${it.sodium == null ? '未估' : n0(it.sodium) + ' mg'}`),
+          saveFoodRow(i, it)),
         el('td', { class: 'r ai-mono' }, String(n0(it.kcal))),
         el('td', { class: 'r ai-mono' }, n1(it.protein).toFixed(1)),
       )));
@@ -1295,14 +1411,22 @@ export default {
         pad.appendChild(el('div', { class: 'ai-note' }, 'AI 的備註：' + payload.notes));
       }
 
+      // 勾了幾筆要存進食物庫。沒勾就不給按——按了也只會跳「一筆都沒勾」。
+      const picked = Object.keys(st.pending.picks).length;
       pad.appendChild(el('div', { class: 'ai-acts' },
         disableIf(el('button', {
           class: 'ai-btn-s', id: 'ai-commit', type: 'button', onclick: commit,
-        }, st.writing ? '寫入中…' : `確認寫入 ${items.length} 筆`), st.writing),
+        }, st.pending.wroteMeal ? `已寫入這一餐（${items.length} 筆）`
+          : st.writing ? '寫入中…' : `確認寫入 ${items.length} 筆`),
+        st.writing || st.pending.wroteMeal),
+        disableIf(el('button', {
+          class: 'ai-btn-s', id: 'ai-est-save-foods', type: 'button', onclick: saveEstimateFoods,
+        }, picked ? `存進食物庫（${picked} 筆）` : '存進食物庫'),
+        st.writing || !picked),
         disableIf(el('button', {
           class: 'ai-btn', id: 'ai-cancel', type: 'button',
           onclick: () => { st.pending = null; render(); },
-        }, '取消'), st.writing),
+        }, st.pending.wroteMeal ? '收起' : '取消'), st.writing),
       ));
 
       wrap.appendChild(pad);

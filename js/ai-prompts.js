@@ -1,6 +1,7 @@
 // AI 剪貼簿橋接：提示詞產生與 AI 回覆解析／驗證。
 // 純邏輯，不碰 DOM、不碰 store。照片永遠不進這裡，只走剪貼簿。
 import { MEALS } from './schema.js';
+import { foodFromPortion } from './nutrition.js';
 
 const MEAL_KEYS = MEALS.map(m => m.key);
 
@@ -58,7 +59,12 @@ function nz(v) {
 // 估算本身用不到，而且等於把一堆身體數字送給外部的 AI。所以這支只留：
 // 減脂的立場（蛋白抓準、寧可高估）＋今天剩餘額度與蛋白缺口。
 // 身體資料只留在「期間分析報告」那支，那支本來就是在分析身體變化。
-export function buildPhotoPrompt({ profile, day, totals, note, meal, date }) {
+//
+// 2026-12-16：多了一條「沒拍照，用打的」。同一支提示詞分岔，不另開一支——
+// 規則有十幾條（信封、範圍、錯誤示範），複製一份出去兩邊遲早漂移，而漂移的症狀
+// 是某一條路上的 AI 開始回我的程式擋不掉的形狀。hasPhotos 為假時有三處會變成假話：
+// 「照片裡的菜色」、結尾的「請完全依照片判斷」、還有畫面上那段隱私說明（在 ai.js）。
+export function buildPhotoPrompt({ profile, day, totals, note, meal, date, hasPhotos = true }) {
   const p = profile || {};
   const t = totals || {};
   const d = day || {};
@@ -88,10 +94,15 @@ export function buildPhotoPrompt({ profile, day, totals, note, meal, date }) {
     '## 規則',
     `- \`type\` 固定 "meal_estimate"、\`date\` 填 "${theDate}"、\`meal\` 填 "${mealKey}"`,
     '- 最外層只能有 type、date、meal、items、notes 五個欄位，多一個我的程式就會擋掉',
-    '- 照片裡的菜色**一樣一筆**，不可以只給一個合計。便當要拆成白飯、主菜、每一樣配菜',
+    hasPhotos
+      ? '- 照片裡的菜色**一樣一筆**，不可以只給一個合計。便當要拆成白飯、主菜、每一樣配菜'
+      : '- 我寫的每一樣東西**一樣一筆**，不可以只給一個合計。我只寫「便當」就拆成白飯、主菜、每一樣配菜',
     '- 每一筆都要有 name、grams、kcal、kcal_low、kcal_high、protein、fat、carb、sodium、confidence',
     '- 數字就是數字：不要帶單位、不要寫成 "200-250" 這種區間字串',
     '- `kcal_low` ≤ `kcal` ≤ `kcal_high`；`sodium` 單位毫克，估不出來填 null',
+    '- `grams` 要填**你算這些營養素時用的那個重量**，也就是真正吃進去的部分。' +
+      '我如果寫的是帶皮、帶骨、帶殼的重量（例如「香蕉含皮重 220 g」），' +
+      '請先扣掉不吃的部分再填，並在 `notes` 說你扣成多少',
     '- `confidence` 只能是 "high"、"medium"、"low"',
     '- 範圍：kcal 0–5000、protein 0–300、fat 0–300、carb 0–600、grams 0–5000、sodium 0–20000',
     '- `notes` 一兩句：哪幾樣的份量你最沒把握，以及這一餐對我今天剩下的額度有什麼影響',
@@ -107,8 +118,11 @@ export function buildPhotoPrompt({ profile, day, totals, note, meal, date }) {
     `- 今天熱量上限 ${ceiling} kcal，已吃 ${Math.round(eaten)}，還剩 ${Math.round(ceiling - eaten)}。`,
     `- 蛋白質目標 ${protTarget} g，已吃 ${num(protEaten)} g，還差 ${protGap} g。`,
     '',
-    '## 我的補充說明',
-    userNote || '（這次沒有補充說明，請完全依照片判斷。）',
+    hasPhotos ? '## 我的補充說明' : '## 我吃了什麼',
+    hasPhotos
+      ? (userNote || '（這次沒有補充說明，請完全依照片判斷。）')
+      // 沒照片時這段是唯一的輸入，所以畫面那邊不准讓它空著（ai.js 的 askEstimate）。
+      : (userNote || '（沒有照片也沒有說明——這樣估不出來，請回一筆 name 為「無法估算」的項目。）'),
   ].join('\n');
 }
 
@@ -836,6 +850,63 @@ function foodKey(x) {
 }
 
 /* ---------- 轉成 Food ---------- */
+
+// 估算回來的那幾筆 → 食物庫。這條路跟營養標示那條（payloadToFoods）刻意不合併：
+// 標示是廠商印在包裝上的權威數字，撞到同名直接覆蓋是對的；估算是 AI 猜的，
+// **不可以**覆蓋她以前核對過的那一筆（2026-12-16 Tess 裁決 C：撞名就擋下來、
+// 不覆蓋也不重複，讓她自己去食物庫決定）。
+//
+// picks 是 { [index]: 'per100g' | 'perServing' }，沒有那個 key＝這一筆不存。
+// 回 { ok, foods, blocked, errors }：blocked 是「已經在食物庫裡」的名字，
+// 它不是錯誤，是要原樣講給她聽的一句話。
+export function estimateFoodsPlan(payload, picks, existingFoods) {
+  const items = (payload && payload.items) || [];
+  const sel = picks || {};
+  const errors = [];
+  const blocked = [];
+  const foods = [];
+
+  const have = new Set();
+  for (const f of Array.isArray(existingFoods) ? existingFoods : []) {
+    if (f && typeof f.name === 'string') have.add(foodKey(f));
+  }
+
+  const chosen = items
+    .map((it, i) => [it, i])
+    .filter(([, i]) => sel[i] === 'per100g' || sel[i] === 'perServing');
+
+  if (!chosen.length) errors.push('一筆都沒勾，沒有東西要存進食物庫。');
+
+  for (const [it, i] of chosen) {
+    const at = `第 ${i + 1} 筆（${(it && it.name) || '沒有名字'}）`;
+    if (have.has(foodKey(it))) {
+      blocked.push(String(it.name || '').trim());
+      continue;
+    }
+    try {
+      // grams 是「算這些營養素時用的那個重量」（提示詞裡那條規則），所以
+      // 它就是 foodFromPortion 要的 amount。往返不變量由 nutrition.js 那邊保證。
+      foods.push(foodFromPortion({
+        name: it.name,
+        amount: it.grams,
+        unit: 'g',
+        kcal: it.kcal,
+        protein: it.protein,
+        fat: it.fat,
+        carb: it.carb,
+        sodium: isNum(it.sodium) ? it.sodium : null,
+        source: 'ai',
+      }, { basis: sel[i] }));
+    } catch (err) {
+      // 目前只有一種：grams 不是大於 0 的數字。validatePayload 擋得掉 0 以外的形狀，
+      // 但 grams 可以合法地是 0（範圍是 0–5000），而 0 會除出 Infinity。
+      errors.push(`${at} ${err && err.message ? err.message : String(err)}`);
+    }
+  }
+
+  return { ok: errors.length === 0 && foods.length > 0, foods, blocked, errors };
+}
+
 
 // 吃 validateFoodLabel 回的 normalized。choices 是 { [index]: 'per100g' | 'perServing' }，
 // 來自預覽裡每筆的選擇。existingFoods 是 store.listFoods() 的結果，用來做同名合併——
