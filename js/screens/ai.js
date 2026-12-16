@@ -15,12 +15,13 @@ import {
   parseAiReply, coerceEnvelope, validatePayload, payloadToDayItems,
   isFoodLabelReply, payloadToFoods, estimateFoodsPlan,
   foodLabelResponseSchema, mealEstimateResponseSchema,
-  dataUrlToInline, inlineBudgetError, classifyAiError,
+  dataUrlToInline, inlineBudgetError, inlineBytes, classifyAiError,
   NO_APP_CODE, MAX_INLINE_BYTES, AI_OPTIONS,
 } from '../ai-prompts.js';
 import {
   aiJob, aiResult, setAiResult, startAiJob, clearAiJobError, onAiJobChange,
 } from '../ai-job.js';
+import { readInlinePart, UNREADABLE, BAD_FORMAT } from '../image-shrink.js';
 
 // 規格 §4.2c：官方 get-started 範例用的就是這顆，而且支援圖片輸入。
 // 延遲不滿意再換 gemini-3.8-flash，改這一行就好。三條 API 路共用同一顆。
@@ -325,17 +326,17 @@ export default {
     }
 
     // 照片只在這裡變成 base64，進這一次請求，然後連同 data URL 一起被丟掉。
-    function fileToInline(file) {
-      return new Promise((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onerror = () => reject(new Error(`「${file.name}」這張讀不開`));
-        fr.onload = () => {
-          const part = dataUrlToInline(fr.result);
-          if (!part) reject(new Error(`「${file.name}」不是看得懂的圖片格式`));
-          else resolve(part);
-        };
-        fr.readAsDataURL(file);
-      });
+    // 縮圖與讀檔都在 readInlinePart 裡（那邊才測得到接線）；這裡只負責
+    // 把它回報的 code 換成「哪一張、怎麼了」——只有這裡知道檔名。
+    async function fileToInline(file) {
+      try {
+        return await readInlinePart(file, dataUrlToInline);
+      } catch (err) {
+        const code = err && err.code;
+        if (code === BAD_FORMAT) throw new Error(`「${file.name}」不是看得懂的圖片格式`);
+        if (code === UNREADABLE) throw new Error(`「${file.name}」這張讀不開`);
+        throw err;
+      }
     }
 
     // 送一次請求。三條路的差別只有三件事：送哪些照片、送哪支提示詞、要不要 responseSchema。
@@ -365,8 +366,15 @@ export default {
             : {},
         },
       );
-      const res = await model.generateContent([prompt, ...parts]);
-      return res.response.text();
+      try {
+        const res = await model.generateContent([prompt, ...parts]);
+        return res.response.text();
+      } catch (err) {
+        // 連線中途斷掉時沒有任何狀態碼可以分類，而「送了多大」正是那時唯一有用的線索。
+        // 掛在錯誤上讓 classifyAiError 寫進她看得到的那句話裡。
+        if (err && typeof err === 'object') err.sentBytes = inlineBytes(parts);
+        throw err;
+      }
     }
 
     // 三條路共用的外殼：擋連按、清掉上一次的錯、失敗一律走 classifyAiError。

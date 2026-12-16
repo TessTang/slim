@@ -995,7 +995,9 @@ export const AI_OPTIONS = { useLimitedUseAppCheckTokens: true };
 
 export const NO_APP_CODE = 'slim/no-firebase-app';
 
-// 單次請求總大小上限 20MB，圖片會被縮到最大 3072×3072（規格 §4.5）。
+// 單次請求總大小上限 20MB（規格 §4.5）。
+// 那頁講的「圖片會被縮到最大 3072×3072」是 **Google 後端**的處理，不是這邊做的事——
+// 上傳那段頻寬還是手機這端在付，所以送出前自己先縮一次（image-shrink.js）。
 export const MAX_INLINE_BYTES = 20 * 1024 * 1024;
 
 // 餐點估算的 responseSchema。欄位名就是 validateItem／validatePayload 認的那幾個，
@@ -1102,11 +1104,16 @@ function base64Bytes(b64) {
   return Math.max(0, Math.floor(s.length * 3 / 4) - pad);
 }
 
+// 這一次總共要送出多少位元組。擋上限與「斷線時告訴她送了多大」共用同一個量法。
+export function inlineBytes(parts) {
+  const list = Array.isArray(parts) ? parts : [];
+  return list.reduce(
+    (n, p) => n + base64Bytes(p && p.inlineData && p.inlineData.data), 0);
+}
+
 // 超過上限要在送出前就講。回 null 代表可以送。
 export function inlineBudgetError(parts, limitBytes) {
-  const list = Array.isArray(parts) ? parts : [];
-  const bytes = list.reduce(
-    (n, p) => n + base64Bytes(p && p.inlineData && p.inlineData.data), 0);
+  const bytes = inlineBytes(parts);
   if (bytes <= limitBytes) return null;
   const mb = v => (v / 1048576).toFixed(1);
   return `照片總共 ${mb(bytes)}MB，超過一次能送的 ${mb(limitBytes)}MB。先刪掉一張，或改用拍小一點的。`;
@@ -1156,6 +1163,21 @@ export function classifyAiError(err, opts) {
       kind: 'quota',
       text: '這次沒排到（429）：可能是按太密集，也可能是 Google 那邊現在太忙。'
         + '等一兩分鐘再按一次通常就過了。' + FALLBACK_TAIL,
+    };
+  }
+  // 連線在半路斷掉：沒有回應、沒有狀態碼，SDK 只能原樣轉述瀏覽器的 fetch 失敗。
+  // 三種瀏覽器三種講法（Chrome: Failed to fetch／Firefox: NetworkError／Safari: Load failed），
+  // 所以三種都認。navigator.onLine 是 true 才會走到這裡——她的網路「看起來」是通的，
+  // 所以必須講清楚這不是她做錯什麼，而且要給一個真的會變好的下一步。
+  if (/Failed to fetch|NetworkError|Load failed|ERR_NETWORK|net::ERR/i.test(raw)) {
+    const mb = Number(err && err.sentBytes);
+    const size = Number.isFinite(mb) && mb > 0
+      ? `這次要送 ${(mb / 1048576).toFixed(1)}MB，` : '';
+    return {
+      kind: 'network',
+      text: `${size}照片送到一半連線就斷了，AI 那邊根本沒收到。`
+        + '換個訊號好一點的地方、或改接 Wi-Fi 再按一次通常就過了；'
+        + '照片多張時先刪到剩一張也會變好送。' + FALLBACK_TAIL,
     };
   }
   if (code === 'api-not-enabled') {
