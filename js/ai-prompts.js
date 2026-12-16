@@ -1186,8 +1186,10 @@ export function classifyAiError(err, opts) {
     return {
       kind: 'timeout',
       text: `${sentNote(err)}等了三分鐘還沒回來，Firebase 就自己把這次請求收掉了${waitNote(err)}。`
-        + '照片越多、越大就越容易卡在這裡：先刪到剩一張再按一次；'
-        + '還是不行就改走下面那條貼的路，那條不用上傳。' + FALLBACK_TAIL,
+        + '多半是 Google 那邊現在太忙——2026-12-16 的 HAR 實測：同一批請求有一次'
+        + '排了 79 秒才回「Gemini Developer API is overloaded」，另外兩次直接撐滿三分鐘。'
+        + '這不是你做錯什麼，等個幾分鐘再按一次通常就過了。'
+        + '不想等就走下面那條貼的路，那條完全不經過 Google 的排隊。' + FALLBACK_TAIL,
     };
   }
   // 連線在半路斷掉：沒有回應、沒有狀態碼，SDK 只能原樣轉述瀏覽器的 fetch 失敗。
