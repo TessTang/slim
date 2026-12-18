@@ -163,6 +163,47 @@ export function kcalCeiling(profile, day) {
   return { base, cardio, ceiling: base + cardio };
 }
 
+// 碳水與脂肪的額度。蛋白質是下限（吃不夠會掉肌肉）、熱量是上限，
+// 而這兩個是「上限裡剩下的那塊怎麼分」——所以它們算出來的是上限，不是目標。
+//
+// 為什麼碳水要自己算而不是也放 profile 一個固定值：熱量上限本身會跟著有氧浮動
+// （kcalCeiling），固定的碳水上限會和它打架——有氧燒了 300、熱量可以多吃，
+// 碳水卻還卡在原本那個數字，那條線就變成假的。
+//
+// 兩個刻意的設計，都是 2026-12-18 Tang 的裁決（減脂為第一目標，不以增肌為主）：
+//   ① 有氧**只回補一半**到碳水額度。熱量上限仍然全額加回（那是既有行為，沒有動），
+//      所以運動那天多出來的空間會自動偏向蛋白質與脂肪，不會整份變成飯。
+//   ② 碳水上限有一個**封頂**（carbCapG，預設 150 g）。有氧燒很多的那天，
+//      算出來的額度會先被封頂壓下來——赤字才不會被「吃回去」整個抵銷掉。
+export const CARB_CARDIO_REFUND = 0.5;
+
+export function macroTargets(profile, day) {
+  const p = profile || {};
+  const base = Number(p.kcalTargetBase) || 0;
+  const cardio = day && Number.isFinite(day.cardioKcal) ? day.cardioKcal : 0;
+  const proteinKcal = r2((Number(p.proteinTargetG) || 0) * 4);
+  const fatCeiling = Number(p.fatTargetG) || 0;
+  const fatKcal = r2(fatCeiling * 9);
+  const refund = r2(cardio * CARB_CARDIO_REFUND);
+  const room = base + refund - proteinKcal - fatKcal;
+  // 蛋白質與脂肪就把上限吃完的話，碳水額度是 0 而不是負數——
+  // 負數會讓量柱畫出反方向的填充，而「沒有額度」本來就該顯示成 0。
+  const uncapped = room > 0 ? r2(room / 4) : 0;
+  const cap = Number.isFinite(p.carbCapG) ? p.carbCapG : null;
+  const ceiling = cap !== null ? Math.min(uncapped, cap) : uncapped;
+  return {
+    carb: {
+      base, cardio, refund, proteinKcal, fatKcal, uncapped, cap, ceiling,
+      capped: cap !== null && uncapped > cap,
+      floor: Number.isFinite(p.carbFloorG) ? p.carbFloorG : null,
+    },
+    fat: {
+      ceiling: fatCeiling,
+      floor: Number.isFinite(p.fatFloorG) ? p.fatFloorG : null,
+    },
+  };
+}
+
 export function proteinGap(profile, totals) {
   const gap = (Number(profile.proteinTargetG) || 0) - (Number(totals && totals.protein) || 0);
   return gap > 0 ? r2(gap) : 0;

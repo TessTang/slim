@@ -33,6 +33,14 @@ export const DEFAULT_PROFILE = {
   // 最低攝取：量柱上那條「不要低於這裡」的線。null＝不畫。
   // 它是她自己決定的數字（通常取 InBody 的 BMR），不是程式算出來的，所以放 profile。
   kcalFloor: null,
+  // 脂肪目標是「上限」不是目標（熱量額度裡分給脂肪的那一塊），45 g 約是 1300 kcal 的 31%。
+  // 下限那兩個和 kcalFloor 同性質：量柱上畫一條「不要低於這裡」的線，不硬擋。
+  // null＝不畫。預設 null 的理由同身高年齡——那是她自己決定的數字，不是程式算得出來的。
+  fatTargetG: 45,
+  fatFloorG: null,
+  carbFloorG: null,
+  // 碳水上限的封頂。有氧燒很多的那天，算出來的額度會先被它壓下來（見 nutrition.macroTargets）。
+  carbCapG: 150,
   tdeeFormula: 1750,
   activityFactor: 1.375,
   waterTargetMl: 2000,
