@@ -15,7 +15,7 @@ import {
   parseAiReply, coerceEnvelope, validatePayload, payloadToDayItems,
   isFoodLabelReply, payloadToFoods, estimateFoodsPlan,
   foodLabelResponseSchema, mealEstimateResponseSchema,
-  dataUrlToInline, inlineBudgetError, inlineBytes, classifyAiError,
+  dataUrlToInline, inlineBudgetError, inlineBytes, classifyAiError, askWithRetry,
   NO_APP_CODE, MAX_INLINE_BYTES, AI_OPTIONS,
 } from '../ai-prompts.js';
 import {
@@ -28,6 +28,10 @@ import { readInlinePart, UNREADABLE, BAD_FORMAT } from '../image-shrink.js';
 const AI_MODEL = 'gemini-4-hydrogen';
 // 一張營養標示正面加背面就夠了，第三張留給「一次拍到兩個商品」。
 const MAX_LABEL_PHOTOS = 3;
+// 排到隊尾時自動再送一次，等這麼久再送。重試只有一次：第二次還塞車就是真的塞，
+// 讓她去走貼的那條路，比把她留在這裡等第三個三分鐘好。
+const RETRY_WAIT_MS = 5000;
+const RETRY_NOTE = '第一次沒排到，正在自動再試一次…';
 
 const NOTE_SAMPLE = '圖片中的是便當，炸雞腿有去皮';
 // 沒拍照的時候那個欄位就是「我吃了什麼」，範例句也要換一句——
@@ -203,6 +207,9 @@ export default {
       // 刻意跟 st.photos 分開——不然在這邊選的照片會跑到「產出圖片」分頁去。
       labelPhotos: [],
       asking: false,
+      // 正在跑的這一次想對她說的話（目前只有「在自動再試」）。來源是 ai-job.js 的 note，
+      // 空字串就照原本的按鈕文字走。
+      aiNote: '',
       aiError: null,
       mode: 'photo',
       meal: ctx.params && ctx.params.meal ? ctx.params.meal : mealForNow(),
@@ -341,7 +348,7 @@ export default {
 
     // 送一次請求。三條路的差別只有三件事：送哪些照片、送哪支提示詞、要不要 responseSchema。
     // schema 為 null 就是要散文（期間報告），**不可以**連帶把 responseMimeType 設成 JSON。
-    async function askGemini({ photos, prompt, schema }) {
+    async function askGemini({ photos, prompt, schema, setNote }) {
       const parts = await Promise.all((photos || []).map(p => fileToInline(p.file)));
       const tooBig = inlineBudgetError(parts, MAX_INLINE_BYTES);
       if (tooBig) throw new Error(tooBig);
@@ -368,17 +375,29 @@ export default {
       );
       // 斷線與逾時都沒有狀態碼可以分類，「送了多大、等了多久」是那時唯一有用的線索。
       // 掛在錯誤上讓 classifyAiError 寫進她看得到的那句話裡。
-      const startedAt = Date.now();
-      try {
-        const res = await model.generateContent([prompt, ...parts]);
-        return res.response.text();
-      } catch (err) {
-        if (err && typeof err === 'object') {
-          err.sentBytes = inlineBytes(parts);
-          err.elapsedMs = Date.now() - startedAt;
+      // elapsedMs 量的是**這一次**請求，不是她總共等了多久——不然重試過之後會冒出
+      // 「等了三分鐘…（等了 365 秒）」這種自打嘴巴的句子。她等了兩輪這件事由 retried 講。
+      const once = async () => {
+        const startedAt = Date.now();
+        try {
+          const res = await model.generateContent([prompt, ...parts]);
+          return res.response.text();
+        } catch (err) {
+          if (err && typeof err === 'object') {
+            err.sentBytes = inlineBytes(parts);
+            err.elapsedMs = Date.now() - startedAt;
+          }
+          throw err;
         }
-        throw err;
-      }
+      };
+
+      // 排隊類才重試，判準與重試本身都在 ai-prompts.js（測得到的地方）。
+      // parts 刻意在外面算好：重試不該把照片重新縮一次、重新 base64 一次。
+      return askWithRetry(once, {
+        setNote: setNote || (() => {}),
+        note: RETRY_NOTE,
+        waitMs: RETRY_WAIT_MS,
+      });
     }
 
     // 三條路共用的外殼：擋連按、清掉上一次的錯、失敗一律走 classifyAiError。
@@ -393,7 +412,7 @@ export default {
       clearAiJobError();
       return startAiJob({
         kind, slot, meta, persist,
-        work: async () => askGemini({ photos, prompt: await prompt(), schema }),
+        work: async setNote => askGemini({ photos, prompt: await prompt(), schema, setNote }),
         classify: err => classifyAiError(err, {
           online: typeof navigator === 'object' && navigator ? navigator.onLine : true,
         }),
@@ -409,6 +428,7 @@ export default {
     function syncFromJob() {
       const j = aiJob();
       st.asking = j.asking;
+      st.aiNote = j.note || '';
       st.aiError = j.error;
 
       const rep = aiResult('report');
@@ -1017,7 +1037,7 @@ export default {
       pad.appendChild(el('div', { class: 'ai-mt10' },
         disableIf(el('button', {
           class: 'ai-btn-s', id: 'ai-est-ask', type: 'button', onclick: askEstimate,
-        }, st.asking ? '正在問 AI…' : askLabel),
+        }, st.asking ? (st.aiNote || '正在問 AI…') : askLabel),
           st.asking || (!st.photos.length && !estimateNote()))));
 
       // 她唯一會看到「照片離開這台裝置」的地方，所以講清楚，不含混。
@@ -1044,7 +1064,8 @@ export default {
         // 只寫「正在問 AI…」她會以為當掉了，所以這一顆要自己把時間講出來。
         disableIf(el('button', {
           class: 'ai-btn-s', id: 'ai-report-go', type: 'button', onclick: askReport,
-        }, st.asking ? '正在寫報告…可能要一到三分鐘' : '直接問 AI 要這份報告'), st.asking)));
+        }, st.asking ? (st.aiNote || '正在寫報告…可能要一到三分鐘') : '直接問 AI 要這份報告'),
+        st.asking)));
 
       pad.appendChild(el('div', { class: 'ai-note', id: 'ai-est-privacy' },
         '這一條送出去的只有上面那份指令裡的數字，一張照片都不會送。' +
@@ -1141,7 +1162,8 @@ export default {
       pad.appendChild(el('div', { class: 'ai-mt10' },
         disableIf(el('button', {
           class: 'ai-btn-s', id: 'ai-label-ask', type: 'button', onclick: askAi,
-        }, st.asking ? '正在問 AI…' : '用 AI 讀這張照片'), st.asking || !st.labelPhotos.length)));
+        }, st.asking ? (st.aiNote || '正在問 AI…') : '用 AI 讀這張照片'),
+        st.asking || !st.labelPhotos.length)));
 
       // 這一段是她唯一會看到「照片離開這台裝置」的地方，所以講清楚，不含混。
       pad.appendChild(el('div', { class: 'ai-note', id: 'ai-label-privacy' },

@@ -18,7 +18,10 @@
 const PERSIST_PREFIX = 'slim:aiResult:';
 const SLOTS = ['reply', 'report'];
 
-const job = { kind: null, asking: false, error: null, at: 0 };
+// note 是「正在跑的這一次想對她說的一句話」（目前只有重試用）。放在這裡而不是畫面裡，
+// 理由跟 asking 一樣：切日期會把畫面整支重建，寫在 st 裡的東西全部不見。
+// 這個檔照舊不知道那句話是什麼意思——字串由 work() 那邊給。
+const job = { kind: null, asking: false, error: null, at: 0, note: '' };
 const results = { reply: null, report: null };
 const listeners = new Set();
 let loaded = false;
@@ -45,7 +48,9 @@ function loadOnce() {
 }
 
 export function aiJob() {
-  return { kind: job.kind, asking: job.asking, error: job.error, at: job.at };
+  return {
+    kind: job.kind, asking: job.asking, error: job.error, at: job.at, note: job.note,
+  };
 }
 
 export function aiResult(slot) {
@@ -81,9 +86,17 @@ export async function startAiJob({ kind, slot, meta, work, classify, persist }) 
   job.asking = true;
   job.error = null;
   job.at = Date.now();
+  job.note = '';
   emit();
+  // work 拿得到一個 setNote：中途想說什麼（「正在再試一次」）就呼叫它，畫面會跟著更新。
+  // 沒呼叫就是沒話說，不是錯誤。
+  const setNote = (text) => {
+    if (!job.asking) return;
+    job.note = String(text == null ? '' : text);
+    emit();
+  };
   try {
-    const text = await work();
+    const text = await work(setNote);
     job.asking = false;
     setAiResult(slot, { text, meta: meta || null, at: Date.now() }, { persist });
   } catch (err) {
@@ -91,6 +104,7 @@ export async function startAiJob({ kind, slot, meta, work, classify, persist }) 
       : { text: (err && err.message) ? err.message : String(err) };
   } finally {
     job.asking = false;
+    job.note = '';
     emit();
   }
   return true;

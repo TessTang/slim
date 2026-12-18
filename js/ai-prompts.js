@@ -1132,9 +1132,52 @@ function sentNote(err) {
   return Number.isFinite(mb) && mb > 0 ? `這次要送 ${(mb / 1048576).toFixed(1)}MB，` : '';
 }
 
+// 自動重試過就要講。不講的話她看到的是「等了 178 秒」，而她實際上站在那裡等了六分鐘
+// ——那個落差會讓她以為是畫面卡住，而不是 Google 真的塞車。
+function retryNote(err) {
+  return (err && err.retried) ? '（已經自動再送過一次，兩次都沒排到。）' : '';
+}
+
 function waitNote(err) {
   const ms = Number(err && err.elapsedMs);
   return Number.isFinite(ms) && ms > 0 ? `（等了 ${Math.round(ms / 1000)} 秒）` : '';
+}
+
+// 「再送一次有機會好」的那幾種。判準刻意走 classifyAiError 而不是自己再認一次錯誤形狀：
+// 兩套判準一定會漂開，而漂開的那天沒有任何東西會紅——重試會對著一個不該重試的錯誤
+// 空轉，或對著排隊的錯誤不重試，兩種都只是「慢」不是「錯」。
+//
+// 只收排隊類（timeout／429），刻意不收 network：連線在半路斷掉時重送多半照樣斷，
+// 只是讓她多等一倍的時間（2026-12-18 Tang 裁決）。denied／no-app／api-off 是設定問題，
+// 送一百次都一樣。
+export function isQueueError(err) {
+  const kind = classifyAiError(err, { online: true }).kind;
+  return kind === 'timeout' || kind === 'quota';
+}
+
+// 排隊類失敗自動再送一次。抽在這裡而不是寫在畫面那支閉包裡，是為了測得到——
+// 「重試寫了但沒接上送出那條路」在閉包裡是全綠的（image-shrink.js 的縮圖踩過同一個坑）。
+//
+// once 是「送一次」的 thunk，由呼叫端給：這個檔不該知道 Gemini 怎麼送。
+// sleep 可注入，所以測試不必真的等五秒。
+export async function askWithRetry(once, opts) {
+  const o = opts || {};
+  const setNote = o.setNote || (() => {});
+  const sleep = o.sleep || (ms => new Promise(res => setTimeout(res, ms)));
+  try {
+    return await once();
+  } catch (err) {
+    if (!isQueueError(err)) throw err;
+    setNote(o.note || '');
+    await sleep(o.waitMs || 0);
+    try {
+      return await once();
+    } catch (err2) {
+      // 兩次都沒排到。標起來讓文案講出「她其實等了兩輪」，不然她看到的秒數會少一半。
+      if (err2 && typeof err2 === 'object') err2.retried = true;
+      throw err2;
+    }
+  }
 }
 
 export function classifyAiError(err, opts) {
@@ -1174,6 +1217,7 @@ export function classifyAiError(err, opts) {
     return {
       kind: 'quota',
       text: '這次沒排到（429）：可能是按太密集，也可能是 Google 那邊現在太忙。'
+        + retryNote(err)
         + '等一兩分鐘再按一次通常就過了。' + FALLBACK_TAIL,
     };
   }
@@ -1188,7 +1232,7 @@ export function classifyAiError(err, opts) {
       text: `${sentNote(err)}等了三分鐘還沒回來，Firebase 就自己把這次請求收掉了${waitNote(err)}。`
         + '多半是 Google 那邊現在太忙——2026-12-16 的 HAR 實測：同一批請求有一次'
         + '排了 79 秒才回「Gemini Developer API is overloaded」，另外兩次直接撐滿三分鐘。'
-        + '這不是你做錯什麼，等個幾分鐘再按一次通常就過了。'
+        + '這不是你做錯什麼。' + retryNote(err) + '等個幾分鐘再按一次通常就過了。'
         + '不想等就走下面那條貼的路，那條完全不經過 Google 的排隊。' + FALLBACK_TAIL,
     };
   }
