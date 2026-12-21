@@ -2,7 +2,7 @@
 // 契約：.claude/architecture.md §2 store、§3 nutrition、§4 ui、§5 畫面、§6 克數輸入。
 import { MEALS, newId } from '../schema.js';
 import {
-  scaleFood, dayTotals, mealTotals, kcalCeiling, todayKey, addDays,
+  scaleFood, dayTotals, mealTotals, kcalCeiling, macroTargets, todayKey, addDays,
   defaultPortion, portionAsDefault,
 } from '../nutrition.js';
 import { el, clear, fmt, gauge, numberStepper, toast } from '../ui.js';
@@ -501,14 +501,21 @@ export default {
 
       const before = dayTotals(targetDay);
       const ceil = kcalCeiling(ctx.profile, targetDay);
+      // 碳水額度跟著那一天的有氧浮動，所以要帶 targetDay 去算，不能用固定值。
+      const macro = macroTargets(ctx.profile, targetDay);
       const afterK = before.kcal + sum.kcal;
       const afterP = before.protein + sum.protein;
+      const afterC = before.carb + sum.carb;
+      const afterF = before.fat + sum.fat;
 
       // 數字在上、量柱在下：會不會超是不用捲動就該答得出來的事。
+      // 四軌都列：熱量／碳水／脂肪是上限，蛋白是下限，超了才轉紅。
       previewEl.append(
         E('div', {},
           deltaRow('熱量', `${n0(before.kcal)} → ${n0(afterK)} / ${n0(ceil.ceiling)}`, afterK > ceil.ceiling ? TK.alertInk : TK.accentInk, 'delta-kcal'),
-          deltaRow('蛋白', `${n1(before.protein)} → ${n1(afterP)} / ${n0(ctx.profile.proteinTargetG)} g`, TK.ink, 'delta-protein')),
+          deltaRow('蛋白', `${n1(before.protein)} → ${n1(afterP)} / ${n0(ctx.profile.proteinTargetG)} g`, TK.ink, 'delta-protein'),
+          deltaRow('碳水', `${n1(before.carb)} → ${n1(afterC)} / ${n0(macro.carb.ceiling)} g`, afterC > macro.carb.ceiling ? TK.alertInk : TK.ink, 'delta-carb'),
+          deltaRow('脂肪', `${n1(before.fat)} → ${n1(afterF)} / ${n0(macro.fat.ceiling)} g`, afterF > macro.fat.ceiling ? TK.alertInk : TK.ink, 'delta-fat')),
         E('div', { style: { display: 'flex', justifyContent: 'center', gap: '18px', padding: '10px 0 0' } },
           E('div', { style: { width: '96px' } }, gauge({ kind: 'ceiling', value: afterK, target: ceil.ceiling, unit: 'kcal', label: 'kcal', height: 132, compact: true })),
           E('div', { style: { width: '1px', background: TK.line, margin: '6px 0 40px' } }),
@@ -516,10 +523,18 @@ export default {
 
       const over = afterK - ceil.ceiling;
       const pGap = ctx.profile.proteinTargetG - afterP;
+      const cOver = afterC - macro.carb.ceiling;
+      const fOver = afterF - macro.fat.ceiling;
       hintEl.style.color = over > 0 ? TK.alertInk : TK.ink70;
       hintEl.textContent = over > 0
         ? `這一餐會讓熱量超出上限 ${n0(over)} kcal${pGap > 0 ? `，而且蛋白還差 ${n1(pGap)} g。` : '，但蛋白會填滿。'}`
         : `兩軌都在範圍內，吃完還剩 ${n0(-over)} kcal 額度${pGap > 0 ? `，蛋白還差 ${n1(pGap)} g。` : '，蛋白已填滿。'}`;
+      // 碳水與脂肪另起一行：它們是上限裡怎麼分的事，混進上一句會讓最重要的那句變長到讀不完。
+      const macroLine = E('div', {
+        dataset: { testid: 'hint-macros' },
+        style: { marginTop: '6px', color: (cOver > 0 || fOver > 0) ? TK.alertInk : TK.ink70 },
+      }, `碳水${cOver > 0 ? `會超 ${n1(cOver)} g` : `還剩 ${n1(-cOver)} g`}、脂肪${fOver > 0 ? `會超 ${n1(fOver)} g` : `還剩 ${n1(-fOver)} g`}。`);
+      hintEl.appendChild(macroLine);
     }
 
     function deltaRow(k, v, tone, testid) {
