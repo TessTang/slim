@@ -1135,7 +1135,9 @@ function sentNote(err) {
 // 自動重試過就要講。不講的話她看到的是「等了 178 秒」，而她實際上站在那裡等了六分鐘
 // ——那個落差會讓她以為是畫面卡住，而不是 Google 真的塞車。
 function retryNote(err) {
-  return (err && err.retried) ? '（已經自動再送過一次，兩次都沒排到。）' : '';
+  const n = err && Number(err.attempts);
+  if (!Number.isFinite(n) || n <= 1) return '';
+  return `（已經自動換過模型再送，總共送了 ${n} 次都沒排到。）`;
 }
 
 function waitNote(err) {
@@ -1155,29 +1157,51 @@ export function isQueueError(err) {
   return kind === 'timeout' || kind === 'quota';
 }
 
-// 排隊類失敗自動再送一次。抽在這裡而不是寫在畫面那支閉包裡，是為了測得到——
+// 排隊類失敗就「換一顆模型」再送。抽在這裡而不是寫在畫面那支閉包裡，是為了測得到——
 // 「重試寫了但沒接上送出那條路」在閉包裡是全綠的（image-shrink.js 的縮圖踩過同一個坑）。
 //
-// once 是「送一次」的 thunk，由呼叫端給：這個檔不該知道 Gemini 怎麼送。
-// sleep 可注入，所以測試不必真的等五秒。
+// 為什麼換模型而不是對同一顆再求一次（2026-12-21 Tang 裁決）：HAR 證實失敗的是
+// `GEMINI_DEVELOPER_OVERLOADED`——塞的是**那一顆模型的共用容量池**，不是她的額度。
+// 對同一顆隔五秒再問一次等於再排同一條隊伍，換一顆才是換一條隊伍。
+// ⚠️ 官方文件**沒有**任何一句話說某顆模型比較不會過載（2026-12-21 查過 ai.google.dev、
+// firebase.google.com、aistudio.google.com，一句都沒有）⇒ 這是個有根據的假設，不是保證。
+//
+// once 收一個模型名：這個檔決定「第幾次用哪一顆」，怎麼送還是呼叫端的事——
+// 這個檔照舊不知道 Gemini 怎麼送。sleep 可注入，所以測試不必真的等五秒。
 export async function askWithRetry(once, opts) {
   const o = opts || {};
   const setNote = o.setNote || (() => {});
   const sleep = o.sleep || (ms => new Promise(res => setTimeout(res, ms)));
-  try {
-    return await once();
-  } catch (err) {
-    if (!isQueueError(err)) throw err;
-    setNote(o.note || '');
-    await sleep(o.waitMs || 0);
+  // 沒給 models 就是「只有一顆、只送一次」。測試要的鏈由呼叫端明講。
+  const models = (o.models && o.models.length) ? o.models : [undefined];
+  for (let i = 0; i < models.length; i += 1) {
     try {
-      return await once();
-    } catch (err2) {
-      // 兩次都沒排到。標起來讓文案講出「她其實等了兩輪」，不然她看到的秒數會少一半。
-      if (err2 && typeof err2 === 'object') err2.retried = true;
-      throw err2;
+      return await once(models[i]);
+    } catch (err) {
+      // 設定問題（denied／no-app／api-off）與斷線換幾顆模型都一樣，當場擲出去。
+      if (!isQueueError(err)) throw err;
+      if (i === models.length - 1) {
+        // 整條鏈都沒排到。把送了幾次標起來讓文案講得出來，不然她站在那裡等了十分鐘，
+        // 看到的卻是「等了 39 秒」這種自打嘴巴的句子。
+        if (err && typeof err === 'object') {
+          err.attempts = models.length;
+          if (models.length > 1) err.retried = true;
+        }
+        throw err;
+      }
+      setNote(retryText(o.note, { attempt: i + 2, total: models.length, model: models[i + 1] }));
+      await sleep(o.waitMs || 0);
     }
   }
+  // models 至少有一格，所以上面的迴圈一定 return 或 throw。走到這裡代表有人把它改壞了。
+  throw new Error('askWithRetry: 一次都沒送出');
+}
+
+// note 給字串就照用，給函式就讓呼叫端自己拼「第幾次、換哪顆」。
+// 畫面那邊要講給她聽的句子不該由這個檔決定。
+function retryText(note, info) {
+  if (typeof note === 'function') return note(info);
+  return note || '';
 }
 
 export function classifyAiError(err, opts) {

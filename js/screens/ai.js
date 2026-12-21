@@ -23,15 +23,33 @@ import {
 } from '../ai-job.js';
 import { readInlinePart, UNREADABLE, BAD_FORMAT } from '../image-shrink.js';
 
-// 規格 §4.2c：官方 get-started 範例用的就是這顆，而且支援圖片輸入。
-// 延遲不滿意再換 gemini-3.8-flash，改這一行就好。三條 API 路共用同一顆。
-const AI_MODEL = 'gemini-4-hydrogen';
+// 排隊時依序往下換的模型鏈：第一顆是主力，後面幾顆是「那顆塞車時換一條隊伍」。
+// 三條 API 路共用同一條鏈。要加減次數就改這個陣列，別處一個字都不用動。
+//
+// 這四顆 2026-12-21 逐字核對過官方頁（firebase.google.com/docs/ai-logic/models?api=dev
+// 與 aistudio.google.com/docs/pricing）：都支援圖片輸入、都在免費層。
+// ⚠️ 免費層**沒有** gemini-4-neon 與 gemini-4-carbon（官方寫 Not available），
+// 所以那兩顆不能放進來——放了就是每次重試都浪費一輪在必定失敗的請求上。
+// 順序是「品質由高往低」：排不到隊的時候，一個粗一點的估算遠好過一句「沒排到」。
+// ⚠️ 官方沒說過哪顆比較不會過載（查過，一句都沒有），所以「換一顆會比較好排」是
+// 假設不是保證；真正的證據只能從她下次的 HAR 來。
+const AI_MODELS = [
+  'gemini-4-hydrogen',   // 規格 §4.2c 選定的主力，官方 get-started 範例用的就是它
+  'gemini-helium',       // 2026-12-18 發布，定位與 hydrogen 同級（當時規格書還沒收錄）
+  'gemini-3.8-flash',    // 前一代 Flash，規格 §4.2c 本來就指定的備援
+  'gemini-3.5-flash-lite', // 最後一顆：輕量、品質最低，但有答案勝過沒答案
+];
 // 一張營養標示正面加背面就夠了，第三張留給「一次拍到兩個商品」。
 const MAX_LABEL_PHOTOS = 3;
-// 排到隊尾時自動再送一次，等這麼久再送。重試只有一次：第二次還塞車就是真的塞，
-// 讓她去走貼的那條路，比把她留在這裡等第三個三分鐘好。
+// 排到隊尾時換下一顆再送，中間等這麼久。
+// ⚠️ 最壞情況她會等很久：每一次 Firebase 自己的上限是 180 秒（見 classifyAiError 的
+// 逾時那段），四次就是 12 分鐘再加三次等待。所以「正在換一顆再送」這句話一定要說出來，
+// 不然那段空白看起來就是當機。
 const RETRY_WAIT_MS = 5000;
-const RETRY_NOTE = '第一次沒排到，正在自動再試一次…';
+// 不講模型代號——那串字對她沒有意義。講的是「第幾次、還會試幾次」，
+// 因為她真正想知道的是「我還要站在這裡多久」。
+const RETRY_NOTE = ({ attempt, total }) => `第 ${attempt - 1} 次沒排到，`
+  + `正在換一顆模型再送…（第 ${attempt} 次，最多 ${total} 次）`;
 
 const NOTE_SAMPLE = '圖片中的是便當，炸雞腿有去皮';
 // 沒拍照的時候那個欄位就是「我吃了什麼」，範例句也要換一句——
@@ -361,11 +379,12 @@ export default {
         throw err;
       }
       const { ai, app } = hand;
-      const model = ai.getGenerativeModel(
+      // 每一次送出都重建一顆 model：換模型就是換這個字串，而建構不碰網路，很便宜。
+      const buildModel = modelName => ai.getGenerativeModel(
         // AI_OPTIONS 帶的 useLimitedUseAppCheckTokens 不是可有可無：少了它一律 401（見那邊的註解）。
         ai.getAI(app, { backend: new ai.GoogleAIBackend(), ...AI_OPTIONS }),
         {
-          model: AI_MODEL,
+          model: modelName,
           // 13.2.0 實測：設了 responseSchema 而 mime 不是 application/json，建構 model
           // 當場就擲 AIError(unsupported)。兩個要一起給，也要一起不給。
           generationConfig: schema
@@ -376,24 +395,29 @@ export default {
       // 斷線與逾時都沒有狀態碼可以分類，「送了多大、等了多久」是那時唯一有用的線索。
       // 掛在錯誤上讓 classifyAiError 寫進她看得到的那句話裡。
       // elapsedMs 量的是**這一次**請求，不是她總共等了多久——不然重試過之後會冒出
-      // 「等了三分鐘…（等了 365 秒）」這種自打嘴巴的句子。她等了兩輪這件事由 retried 講。
-      const once = async () => {
+      // 「等了三分鐘…（等了 365 秒）」這種自打嘴巴的句子。她送了幾次由 attempts 講。
+      //
+      // modelName 由 askWithRetry 給（第幾次用哪一顆是那邊的事）。它也掛到錯誤上：
+      // 下次抓 HAR 時「是哪一顆塞的」就不必靠猜。
+      const once = async (modelName) => {
         const startedAt = Date.now();
         try {
-          const res = await model.generateContent([prompt, ...parts]);
+          const res = await buildModel(modelName).generateContent([prompt, ...parts]);
           return res.response.text();
         } catch (err) {
           if (err && typeof err === 'object') {
             err.sentBytes = inlineBytes(parts);
             err.elapsedMs = Date.now() - startedAt;
+            err.model = modelName;
           }
           throw err;
         }
       };
 
-      // 排隊類才重試，判準與重試本身都在 ai-prompts.js（測得到的地方）。
-      // parts 刻意在外面算好：重試不該把照片重新縮一次、重新 base64 一次。
+      // 排隊類才換下一顆，判準與整條鏈都在 ai-prompts.js（測得到的地方）。
+      // parts 刻意在外面算好：換模型不該把照片重新縮一次、重新 base64 一次。
       return askWithRetry(once, {
+        models: AI_MODELS,
         setNote: setNote || (() => {}),
         note: RETRY_NOTE,
         waitMs: RETRY_WAIT_MS,
