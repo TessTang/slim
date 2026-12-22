@@ -1,6 +1,6 @@
 // Slim · 純函式營養與日期計算。不碰 DOM、不碰 store。契約 §3。
 
-import { MEAL_KEYS } from './schema.js';
+import { MEAL_KEYS, CARB_PCT_LO, CARB_PCT_HI } from './schema.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 
@@ -157,51 +157,90 @@ export function dayTotals(day) {
   return out;
 }
 
+// 有氧回補率。2026-12-22 Tess 裁決，取代 12-18 的「熱量全額加回、碳水只回補一半」。
+//
+// 為什麼只回補一半：
+//   ① 錶與器材報的是「總消耗」，裡面含你坐著不動本來也會燒的基礎代謝
+//      （以 BMR 1273 估算約每小時 53 kcal，一小時的運動約佔 11%）。
+//   ② 腕式裝置本身普遍高估 20~40%，而這個數字是手打進來的（today.js 的有氧欄），
+//      來源就是那隻錶。全額加回一個已經灌水的數字＝灌兩次水。
+//   ③ 就算數字準確，全補也會讓運動對赤字的貢獻變成 0——流的汗只換到可以多吃。
+//
+// 0.5 不是算出來的精確值，是吸收掉②與③的保守整數（教練實務常見 50~70%，取下緣）。
+//
+// 為什麼回補率只定在這裡一個地方：碳水區間用的是同一個 ceiling 去切 35~45%
+// （macroTargets），所以三條量柱共用同一個分母。定兩次的話，
+// 「熱量還剩很多、碳水卻滿了」就需要額外解釋，而那個解釋沒有地方可以寫。
+export const CARDIO_REFUND = 0.5;
+
 export function kcalCeiling(profile, day) {
   const base = Number(profile.kcalTargetBase) || 0;
   const cardio = day && Number.isFinite(day.cardioKcal) ? day.cardioKcal : 0;
-  return { base, cardio, ceiling: base + cardio };
+  const refund = r2(cardio * CARDIO_REFUND);
+  return { base, cardio, refund, ceiling: r2(base + refund) };
 }
 
-// 碳水與脂肪的額度。蛋白質是下限（吃不夠會掉肌肉）、熱量是上限，
-// 而這兩個是「上限裡剩下的那塊怎麼分」——所以它們算出來的是上限，不是目標。
+// 碳水與脂肪的額度。三軌的語意各不相同，別把它們想成同一種東西：
+//   熱量＝上限（越線就是超）、蛋白＝下限（填滿才達標）、碳水＝**區間**（兩端都不正常）。
 //
-// 為什麼碳水要自己算而不是也放 profile 一個固定值：熱量上限本身會跟著有氧浮動
-// （kcalCeiling），固定的碳水上限會和它打架——有氧燒了 300、熱量可以多吃，
-// 碳水卻還卡在原本那個數字，那條線就變成假的。
+// 2026-12-22 Tess 裁決，推翻 12-18 的「碳水＝分剩下的＋carbCapG 封頂」整套：
+//   ① 碳水變權威：直接是當日熱量上限的 carbPctLo~carbPctHi（預設 35~45%）。
+//   ② 脂肪變推導值：上限扣掉蛋白與碳水之後剩下的那塊。所以脂肪也是一個區間——
+//      碳水吃到上界時脂肪只剩下界，反之亦然（兩者是同一塊空間的兩邊）。
+//   ③ carbCapG 封頂退場。它原本擋的是「有氧把赤字吃回去」，而那件事現在由
+//      kcalCeiling 的 CARDIO_REFUND 在更上游擋掉了，留著會變成第二道互相打架的閘門。
 //
-// 兩個刻意的設計，都是 2026-12-18 Tang 的裁決（減脂為第一目標，不以增肌為主）：
-//   ① 有氧**只回補一半**到碳水額度。熱量上限仍然全額加回（那是既有行為，沒有動），
-//      所以運動那天多出來的空間會自動偏向蛋白質與脂肪，不會整份變成飯。
-//   ② 碳水上限有一個**封頂**（carbCapG，預設 150 g）。有氧燒很多的那天，
-//      算出來的額度會先被封頂壓下來——赤字才不會被「吃回去」整個抵銷掉。
-export const CARB_CARDIO_REFUND = 0.5;
-
+// 分母是「當日熱量上限」而不是「實際吃進去的熱量」：刻度必須整天固定，
+// 否則早上只吃 200 kcal 時區間會縮成 17~22 g，吃一根香蕉就爆表，條子沒辦法
+// 回答「我晚餐還能吃多少飯」。實際攝取結構的佔比是回顧用的另一個數字，
+// 由 carbSharePct() 另外算，放在展開明細裡。
 export function macroTargets(profile, day) {
   const p = profile || {};
-  const base = Number(p.kcalTargetBase) || 0;
-  const cardio = day && Number.isFinite(day.cardioKcal) ? day.cardioKcal : 0;
+  const { base, cardio, refund, ceiling } = kcalCeiling(p, day);
+  const pctLo = Number.isFinite(p.carbPctLo) ? p.carbPctLo : CARB_PCT_LO;
+  const pctHi = Number.isFinite(p.carbPctHi) ? p.carbPctHi : CARB_PCT_HI;
   const proteinKcal = r2((Number(p.proteinTargetG) || 0) * 4);
-  const fatCeiling = Number(p.fatTargetG) || 0;
-  const fatKcal = r2(fatCeiling * 9);
-  const refund = r2(cardio * CARB_CARDIO_REFUND);
-  const room = base + refund - proteinKcal - fatKcal;
-  // 蛋白質與脂肪就把上限吃完的話，碳水額度是 0 而不是負數——
-  // 負數會讓量柱畫出反方向的填充，而「沒有額度」本來就該顯示成 0。
-  const uncapped = room > 0 ? r2(room / 4) : 0;
-  const cap = Number.isFinite(p.carbCapG) ? p.carbCapG : null;
-  const ceiling = cap !== null ? Math.min(uncapped, cap) : uncapped;
+
+  const carbLoKcal = r2(ceiling * pctLo / 100);
+  const carbHiKcal = r2(ceiling * pctHi / 100);
+
+  // 脂肪是補數：碳水拿得多，脂肪就剩得少。蛋白與碳水把上限吃完時是 0 而不是負數——
+  // 負數會讓量柱畫出反方向的填充，而「沒有空間」本來就該顯示成 0。
+  const fatOf = (carbKcal) => {
+    const room = ceiling - proteinKcal - carbKcal;
+    return room > 0 ? r2(room / 9) : 0;
+  };
+
   return {
     carb: {
-      base, cardio, refund, proteinKcal, fatKcal, uncapped, cap, ceiling,
-      capped: cap !== null && uncapped > cap,
-      floor: Number.isFinite(p.carbFloorG) ? p.carbFloorG : null,
+      base, cardio, refund, ceiling, proteinKcal, pctLo, pctHi,
+      loKcal: carbLoKcal, hiKcal: carbHiKcal,
+      lo: r2(carbLoKcal / 4), hi: r2(carbHiKcal / 4),
     },
     fat: {
-      ceiling: fatCeiling,
+      // 碳水吃上界 ⇒ 脂肪只剩下界；碳水吃下界 ⇒ 脂肪可以到上界。
+      lo: fatOf(carbHiKcal),
+      hi: fatOf(carbLoKcal),
       floor: Number.isFinite(p.fatFloorG) ? p.fatFloorG : null,
     },
   };
+}
+
+// 落在區間的哪一邊。'in'＝正常、'under'＝低於下界、'over'＝高於上界。
+export function bandSide(value, lo, hi) {
+  const v = Number(value) || 0;
+  if (v < lo) return 'under';
+  if (v > hi) return 'over';
+  return 'in';
+}
+
+// 回顧用的「實際結構佔比」：碳水熱量 ÷ 實際吃進去的熱量。
+// 與量柱的刻度（分母是上限）刻意不同，兩個數字各回答一個問題，所以兩個都要有。
+// 還沒吃東西時分母是 0，回 null 而不是 0——0 會被讀成「碳水佔 0%」，那是假的。
+export function carbSharePct(totals) {
+  const kcal = Number(totals && totals.kcal) || 0;
+  if (kcal <= 0) return null;
+  return r2((Number(totals.carb) || 0) * 4 / kcal * 100);
 }
 
 export function proteinGap(profile, totals) {

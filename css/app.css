@@ -363,6 +363,14 @@ main button:active:not(:disabled):not(.item-del):not(.stepper-btn) {
 .slim-gauge .g-band-cardio { fill: var(--accent-2); opacity: 0.30; }
 .slim-gauge .g-band-edge { stroke: var(--accent-ink); stroke-width: 1.6; stroke-dasharray: 6 4; }
 .slim-gauge .g-band-text { fill: var(--accent-ink); font-size: 12px; font-weight: 700; }
+/* 碳水的正常區間（kind='band'）。帶子比有氧那條淡一階，因為它的面積大得多，
+   同樣的不透明度會把整根條子染藍、看不出吃到哪。填充沿用 accent（當面不當字）。 */
+.slim-gauge .g-band-norm { fill: var(--accent-2); opacity: 0.22; }
+.slim-gauge .g-fill-band { fill: var(--accent); }
+/* 下界：和上界那條實心骨色長得不一樣才分得出「不准越過」與「不要低於」。
+   不沿用 g-floor-line 的 is-met 樣式——那個在達標時轉成淺藍，壓在藍色填充上看不見。 */
+.slim-gauge .g-band-floor { stroke: var(--ink); stroke-width: 2.4; stroke-dasharray: 9 5; }
+.slim-gauge .g-band-text.is-alert { fill: var(--alert-ink); }
 /* 最低攝取線。吃不到的時候轉警示色，和上限那條（實心骨色）長得不一樣才分得出來。 */
 .slim-gauge .g-min-line { stroke: var(--ink-62); stroke-width: 2; stroke-dasharray: 3 3; }
 .slim-gauge .g-min-line.is-under { stroke: var(--alert-ink); stroke-width: 2.6; }

@@ -8,7 +8,7 @@
 
 import { TK, SANS } from './tokens.js';
 import { MEALS } from './schema.js';
-import { weekdayLabel } from './nutrition.js';
+import { weekdayLabel, macroTargets, bandSide } from './nutrition.js';
 
 const W = 1080;
 const PAD = 40;
@@ -71,7 +71,7 @@ function clip(ctx, str, font, maxWidth) {
 /* ───────────────── 版面計算（高度先算完再開 canvas） ───────────────── */
 
 const H_HEAD = 104;
-const H_DUO = 248;
+const H_TRI = 248;
 const FOOD_PAD = 26;
 const FOOD_TITLE = 46;
 const FOOD_HEAD = 34;
@@ -169,7 +169,8 @@ export function reportTextOf(data) {
   // 否則分段子集的字體只會載到 core 那一段，罕用字會掉成系統字。
   const parts = [
     '0123456789 /,.:％%＋+-－', data.date, weekdayLabel(data.date),
-    '今日紀錄 熱量 蛋白 還可以吃 已超出上限 還差 才吃滿 基礎 有氧 合計 尚未記錄',
+    '今日紀錄 熱量 蛋白 碳水 還可以吃 已超出上限 還差 才吃滿 基礎 有氧 合計 尚未記錄',
+    '距區間還差 超出區間 在正常區間內 區間 熱量',
     '今日吃了什麼 食物 份量 今日照片 其他 飲水 重訓 有氧 體重 尚無紀錄 有 無 份 kcal g ml 公斤',
   ];
   for (const m of MEALS) parts.push(m.label);
@@ -199,8 +200,9 @@ export function renderDailyReport(data) {
   const { date, profile, day, totals, ceiling, photos } = data;
   const rows = foodRows(day);
   const sideRows = sideRowsOf(data);
+  const macro = macroTargets(profile, day);
 
-  const leftH = H_DUO + 18 + foodHeight(rows);
+  const leftH = H_TRI + 18 + foodHeight(rows);
   const photoH = photoHeight(photos);
   const rightH = (photoH ? photoH + 18 : 0) + sideHeight(sideRows);
   const bodyH = Math.max(leftH, rightH);
@@ -218,8 +220,8 @@ export function renderDailyReport(data) {
   drawHead(ctx, date);
 
   const bodyY = PAD + H_HEAD;
-  drawDuo(ctx, X_L, bodyY, { profile, totals, ceiling });
-  drawFood(ctx, X_L, bodyY + H_DUO + 18, rows, totals);
+  drawTri(ctx, X_L, bodyY, { profile, totals, ceiling, macro });
+  drawFood(ctx, X_L, bodyY + H_TRI + 18, rows, totals);
 
   let ry = bodyY;
   if (photoH) {
@@ -257,42 +259,65 @@ function drawHead(ctx, date) {
   });
 }
 
-/* ── 熱量／蛋白雙讀數 ── */
-function drawDuo(ctx, x, y, { profile, totals, ceiling }) {
-  card(ctx, x, y, COL_L, H_DUO);
+/* ── 熱量／蛋白／碳水三讀數 ──
+   版面寬度依軌數（cols.length）均分，日後加第四軌（脂肪）只要在 cols
+   陣列多塞一個名字，不用再動這個函式的版面算式。 */
+function drawTri(ctx, x, y, { profile, totals, ceiling, macro }) {
+  card(ctx, x, y, COL_L, H_TRI);
   const inner = COL_L - 52;
-  const half = (inner - 26) / 2;
+  const gap = 20;
+  const cols = ['kcal', 'protein', 'carb'];
+  const colW = (inner - gap * (cols.length - 1)) / cols.length;
   const left = x + 26;
-  const right = left + half + 26;
+  const xs = cols.map((_, i) => left + i * (colW + gap));
 
-  // 中間的虛線分隔
+  // 欄與欄之間的虛線分隔（cols.length - 1 條）
   ctx.save();
   ctx.strokeStyle = TK.cardSunk;
   ctx.lineWidth = 3;
   ctx.setLineDash([9, 9]);
-  ctx.beginPath();
-  ctx.moveTo(right - 13, y + 28);
-  ctx.lineTo(right - 13, y + H_DUO - 28);
-  ctx.stroke();
+  for (let i = 1; i < cols.length; i += 1) {
+    const dx = xs[i] - gap / 2;
+    ctx.beginPath();
+    ctx.moveTo(dx, y + 28);
+    ctx.lineTo(dx, y + H_TRI - 28);
+    ctx.stroke();
+  }
   ctx.restore();
 
   const kcalLeft = ceiling.ceiling - totals.kcal;
   const protTarget = n0(profile.proteinTargetG);
   const protGap = protTarget - totals.protein;
 
-  drawTrack(ctx, left, y, half, {
+  const carb = macro.carb;
+  const carbVal = Number(totals.carb) || 0;
+  const side = bandSide(carbVal, carb.lo, carb.hi);
+  // 條的刻度上限：永遠比 hi 與目前值都寬一截，區間邊界才不會被擠到條的最右端。
+  const carbMax = Math.max(carb.hi * 1.35, carbVal * 1.1, carb.lo * 1.35, 1);
+  let carbNote;
+  if (side === 'under') carbNote = `距區間還差 ${n1(carb.lo - carbVal)} g`;
+  else if (side === 'over') carbNote = `超出區間 ${n1(carbVal - carb.hi)} g`;
+  else carbNote = '在正常區間內';
+
+  const SZ = { bigSize: 48, denSize: 15, extraSize: 12, noteSize: 15 };
+
+  drawTrack(ctx, xs[0], y, colW, {
+    ...SZ,
     label: '熱 量',
     big: thou(totals.kcal),
     bigColor: TK.accentInk,
     den: `/ ${thou(ceiling.ceiling)} kcal`,
-    extra: ceiling.cardio ? `基礎 ${thou(ceiling.base)} ＋ 有氧 ${thou(ceiling.cardio)}` : '',
+    // 有氧只回補一半（2026-12-22）。這裡要寫加回去的那個數，寫原始的有氧數字會
+    // 讓「基礎 ＋ 有氧」加起來不等於上限——圖片是拿出去給人看的，算式錯特別明顯。
+    extra: ceiling.cardio ? `基礎 ${thou(ceiling.base)} ＋ 有氧半額 ${thou(ceiling.refund)}` : '',
     note: kcalLeft >= 0 ? `還可以吃 ${thou(kcalLeft)} kcal` : `已超出上限 ${thou(-kcalLeft)} kcal`,
     noteColor: kcalLeft >= 0 ? TK.accentInk : TK.alertInk,
     ratio: ceiling.ceiling > 0 ? totals.kcal / ceiling.ceiling : 0,
     fill: TK.accent,
   });
 
-  drawTrack(ctx, right, y, half, {
+  drawTrack(ctx, xs[1], y, colW, {
+    ...SZ,
     label: '蛋 白',
     big: String(n0(totals.protein)),
     bigColor: protGap > 0 ? TK.alertInk : TK.ink,
@@ -302,30 +327,76 @@ function drawDuo(ctx, x, y, { profile, totals, ceiling }) {
     ratio: protTarget > 0 ? totals.protein / protTarget : 0,
     fill: TK.accent2,
   });
+
+  drawTrack(ctx, xs[2], y, colW, {
+    ...SZ,
+    label: '碳 水',
+    big: String(n0(carbVal)),
+    bigColor: side === 'in' ? TK.ink : TK.alertInk,
+    den: `${n0(carb.lo)}–${n0(carb.hi)} g 區間`,
+    extra: `${n0(carb.pctLo)}–${n0(carb.pctHi)}% 熱量`,
+    note: carbNote,
+    noteColor: side === 'in' ? TK.accentInk : TK.alertInk,
+    ratio: carbMax > 0 ? carbVal / carbMax : 0,
+    fill: side === 'in' ? TK.accent2 : TK.alert,
+    // 區間：條上用淡色色塊標出 lo~hi，並在兩端畫短刻度線——跟「單一上限」的
+    // 熱量／蛋白兩軌刻意畫得不一樣，不然看起來會像碳水也有一個目標值。
+    band: { lo: carb.lo, hi: carb.hi, max: carbMax },
+  });
 }
 
 function drawTrack(ctx, x, y, w, o) {
-  text(ctx, o.label, x, y + 48, { font: F(700, 22), color: TK.ink62 });
-  text(ctx, o.big, x, y + 122, { font: F(700, 74), color: o.bigColor });
-  text(ctx, clip(ctx, o.den, F(700, 20), w), x, y + 152, { font: F(700, 20), color: TK.ink62 });
+  const bigSize = o.bigSize || 74;
+  const denSize = o.denSize || 20;
+  const extraSize = o.extraSize || 17;
+  const noteSize = o.noteSize || 21;
+  text(ctx, o.label, x, y + 48, { font: F(700, Math.min(22, bigSize)), color: TK.ink62 });
+  text(ctx, o.big, x, y + 122, { font: F(700, bigSize), color: o.bigColor });
+  text(ctx, clip(ctx, o.den, F(700, denSize), w), x, y + 152, { font: F(700, denSize), color: TK.ink62 });
   if (o.extra) {
-    text(ctx, clip(ctx, o.extra, F(400, 17), w), x, y + 176, { font: F(400, 17), color: TK.ink62 });
+    text(ctx, clip(ctx, o.extra, F(400, extraSize), w), x, y + 176, { font: F(400, extraSize), color: TK.ink62 });
   }
-  text(ctx, o.note, x, y + 202, { font: F(700, 21), color: o.noteColor });
+  text(ctx, clip(ctx, o.note, F(700, noteSize), w), x, y + 202, { font: F(700, noteSize), color: o.noteColor });
 
+  const barH = 18;
   const barY = y + 216;
   ctx.fillStyle = TK.cardSunk;
-  roundRect(ctx, x, barY, w, 18, 9);
+  roundRect(ctx, x, barY, w, barH, 9);
   ctx.fill();
+
+  // 區間色塊：畫在底色之上、數值條之下，兩端再疊一條短刻度線。
+  if (o.band) {
+    const max = o.band.max;
+    const zx = x + w * Math.min(1, o.band.lo / max);
+    const zx2 = x + w * Math.min(1, o.band.hi / max);
+    ctx.fillStyle = TK.accentSoft;
+    ctx.fillRect(zx, barY, Math.max(0, zx2 - zx), barH);
+  }
+
   const r = Math.max(0, Math.min(1, o.ratio));
   if (r > 0) {
     ctx.fillStyle = o.fill;
-    roundRect(ctx, x, barY, Math.max(12, w * r), 18, 9);
+    roundRect(ctx, x, barY, Math.max(12, w * r), barH, 9);
     ctx.fill();
   }
+
+  if (o.band) {
+    ctx.save();
+    ctx.strokeStyle = TK.ink40;
+    ctx.lineWidth = 2;
+    for (const edge of [o.band.lo, o.band.hi]) {
+      const ex = x + w * Math.min(1, edge / o.band.max);
+      ctx.beginPath();
+      ctx.moveTo(ex, barY - 4);
+      ctx.lineTo(ex, barY + barH + 4);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   if (o.ratio > 1) {
     ctx.fillStyle = TK.alert;
-    roundRect(ctx, x + w - 26, barY, 26, 18, 9);
+    roundRect(ctx, x + w - 26, barY, 26, barH, 9);
     ctx.fill();
   }
 }
@@ -337,10 +408,11 @@ function drawFood(ctx, x, y, rows, totals) {
 
   const left = x + FOOD_PAD;
   const inner = COL_L - FOOD_PAD * 2;
-  const xProt = x + COL_L - FOOD_PAD;
-  const xKcal = xProt - 92;
-  const xAmount = xKcal - 96;
-  const nameW = xAmount - left - 110;
+  const xCarb = x + COL_L - FOOD_PAD;
+  const xProt = xCarb - 80;
+  const xKcal = xProt - 90;
+  const xAmount = xKcal - 95;
+  const nameW = xAmount - left - 95;
 
   text(ctx, '今日吃了什麼', left, y + 42, { font: F(700, 25), color: TK.ink });
 
@@ -350,6 +422,7 @@ function drawFood(ctx, x, y, rows, totals) {
   text(ctx, '份量', xAmount, headBase, { font: F(400, 17), color: TK.ink62, align: 'right' });
   text(ctx, '熱量', xKcal, headBase, { font: F(400, 17), color: TK.ink62, align: 'right' });
   text(ctx, '蛋白', xProt, headBase, { font: F(400, 17), color: TK.ink62, align: 'right' });
+  text(ctx, '碳水', xCarb, headBase, { font: F(400, 17), color: TK.ink62, align: 'right' });
   cy += FOOD_HEAD;
 
   for (const row of rows) {
@@ -369,9 +442,11 @@ function drawFood(ctx, x, y, rows, totals) {
         const sub = row.items.reduce((a, it) => ({
           kcal: a.kcal + (Number(it.kcal) || 0),
           protein: a.protein + (Number(it.protein) || 0),
-        }), { kcal: 0, protein: 0 });
+          carb: a.carb + (Number(it.carb) || 0),
+        }), { kcal: 0, protein: 0, carb: 0 });
         text(ctx, thou(sub.kcal), xKcal, base, { font: F(700, 20), color: TK.ink, align: 'right' });
         text(ctx, String(n1(sub.protein)), xProt, base, { font: F(700, 20), color: TK.ink, align: 'right' });
+        text(ctx, String(n1(sub.carb)), xCarb, base, { font: F(700, 20), color: TK.ink, align: 'right' });
       }
       ctx.fillStyle = TK.line;
       ctx.fillRect(left, cy + MEAL_H - 8, inner, 2);
@@ -390,6 +465,7 @@ function drawFood(ctx, x, y, rows, totals) {
     });
     text(ctx, thou(it.kcal), xKcal, base, { font: F(400, 20), color: TK.accentInk, align: 'right' });
     text(ctx, String(n1(it.protein)), xProt, base, { font: F(400, 20), color: TK.ink, align: 'right' });
+    text(ctx, String(n1(it.carb)), xCarb, base, { font: F(400, 20), color: TK.ink, align: 'right' });
     ctx.fillStyle = TK.cardSunk;
     ctx.fillRect(left, cy + ROW_H - 7, inner, 1);
     cy += ROW_H;
@@ -401,6 +477,7 @@ function drawFood(ctx, x, y, rows, totals) {
   text(ctx, '合計', left, base, { font: F(700, 25), color: TK.ink });
   text(ctx, thou(totals.kcal), xKcal, base, { font: F(700, 26), color: TK.accentInk, align: 'right' });
   text(ctx, String(n1(totals.protein)), xProt, base, { font: F(700, 26), color: TK.ink, align: 'right' });
+  text(ctx, String(n1(totals.carb)), xCarb, base, { font: F(700, 26), color: TK.ink, align: 'right' });
 }
 
 /* ── 今日照片。只有一張就只畫一張，不排滿。 ── */

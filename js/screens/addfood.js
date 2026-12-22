@@ -2,7 +2,7 @@
 // 契約：.claude/architecture.md §2 store、§3 nutrition、§4 ui、§5 畫面、§6 克數輸入。
 import { MEALS, newId } from '../schema.js';
 import {
-  scaleFood, dayTotals, mealTotals, kcalCeiling, macroTargets, todayKey, addDays,
+  scaleFood, dayTotals, mealTotals, kcalCeiling, macroTargets, bandSide, todayKey, addDays,
   defaultPortion, portionAsDefault,
 } from '../nutrition.js';
 import { el, clear, fmt, gauge, numberStepper, toast } from '../ui.js';
@@ -509,31 +509,48 @@ export default {
       const afterF = before.fat + sum.fat;
 
       // 數字在上、量柱在下：會不會超是不用捲動就該答得出來的事。
-      // 四軌都列：熱量／碳水／脂肪是上限，蛋白是下限，超了才轉紅。
+      // 熱量是上限、蛋白是下限、碳水與脂肪是「區間」。
+      //
+      // 只有**超出上界**才轉紅。還沒到下界不轉——這裡算的是「加進去之後」的整日累計，
+      // 早餐打完第一樣東西時碳水當然離下界還很遠，那不是做錯事。脂肪更明顯：它整天
+      // 多半在下界以下，塗紅的話這一行從早到晚都是紅的，紅色就不再是訊號。
+      // （今日頁的讀數格同一個決定，兩邊要一致。）
+      const cSide = bandSide(afterC, macro.carb.lo, macro.carb.hi);
+      const fSide = bandSide(afterF, macro.fat.lo, macro.fat.hi);
+      const bandTone = (side) => (side === 'over' ? TK.alertInk : TK.ink);
       previewEl.append(
         E('div', {},
           deltaRow('熱量', `${n0(before.kcal)} → ${n0(afterK)} / ${n0(ceil.ceiling)}`, afterK > ceil.ceiling ? TK.alertInk : TK.accentInk, 'delta-kcal'),
           deltaRow('蛋白', `${n1(before.protein)} → ${n1(afterP)} / ${n0(ctx.profile.proteinTargetG)} g`, TK.ink, 'delta-protein'),
-          deltaRow('碳水', `${n1(before.carb)} → ${n1(afterC)} / ${n0(macro.carb.ceiling)} g`, afterC > macro.carb.ceiling ? TK.alertInk : TK.ink, 'delta-carb'),
-          deltaRow('脂肪', `${n1(before.fat)} → ${n1(afterF)} / ${n0(macro.fat.ceiling)} g`, afterF > macro.fat.ceiling ? TK.alertInk : TK.ink, 'delta-fat')),
+          deltaRow('碳水', `${n1(before.carb)} → ${n1(afterC)} / ${n0(macro.carb.lo)}~${n0(macro.carb.hi)} g`, bandTone(cSide), 'delta-carb'),
+          deltaRow('脂肪', `${n1(before.fat)} → ${n1(afterF)} / ${n0(macro.fat.lo)}~${n0(macro.fat.hi)} g`, bandTone(fSide), 'delta-fat')),
+        // 三根並排、等寬：寬度不寫死，而是用 flex 依軌數均分——日後加第四軌，
+        // 只要在這個陣列多塞一個 gauge()，版面會自己重新三等分變四等分。
         E('div', { style: { display: 'flex', justifyContent: 'center', gap: '18px', padding: '10px 0 0' } },
-          E('div', { style: { width: '96px' } }, gauge({ kind: 'ceiling', value: afterK, target: ceil.ceiling, unit: 'kcal', label: 'kcal', height: 132, compact: true })),
-          E('div', { style: { width: '1px', background: TK.line, margin: '6px 0 40px' } }),
-          E('div', { style: { width: '96px' } }, gauge({ kind: 'floor', value: afterP, target: ctx.profile.proteinTargetG, unit: 'g', label: '蛋白 g', height: 132, compact: true }))));
+          ...[
+            gauge({ kind: 'ceiling', value: afterK, target: ceil.ceiling, unit: 'kcal', label: 'kcal', height: 132, compact: true }),
+            gauge({ kind: 'floor', value: afterP, target: ctx.profile.proteinTargetG, unit: 'g', label: '蛋白 g', height: 132, compact: true }),
+            gauge({ kind: 'band', value: afterC, bandLo: macro.carb.lo, bandHi: macro.carb.hi, unit: 'g', label: '碳水 g', height: 132, compact: true }),
+          ].map((g) => E('div', { style: { flex: '1 1 0', minWidth: '0' } }, g))));
 
       const over = afterK - ceil.ceiling;
       const pGap = ctx.profile.proteinTargetG - afterP;
-      const cOver = afterC - macro.carb.ceiling;
-      const fOver = afterF - macro.fat.ceiling;
       hintEl.style.color = over > 0 ? TK.alertInk : TK.ink70;
       hintEl.textContent = over > 0
         ? `這一餐會讓熱量超出上限 ${n0(over)} kcal${pGap > 0 ? `，而且蛋白還差 ${n1(pGap)} g。` : '，但蛋白會填滿。'}`
-        : `兩軌都在範圍內，吃完還剩 ${n0(-over)} kcal 額度${pGap > 0 ? `，蛋白還差 ${n1(pGap)} g。` : '，蛋白已填滿。'}`;
-      // 碳水與脂肪另起一行：它們是上限裡怎麼分的事，混進上一句會讓最重要的那句變長到讀不完。
+        : `熱量與蛋白都在範圍內，吃完還剩 ${n0(-over)} kcal 額度${pGap > 0 ? `，蛋白還差 ${n1(pGap)} g。` : '，蛋白已填滿。'}`;
+      // 碳水與脂肪另起一行：它們是區間裡怎麼分的事，混進上一句會讓最重要的那句變長到讀不完。
+      // 碳水是區間，兩端都要講得出來——「還剩」只對「會超」成立，低於下界時要講的是
+      // 「還差多少才到下界」，不能沿用「還剩」（那會讀成離上界還有空間，語意反了）。
+      const bandGapText = (side, value, lo, hi) => {
+        if (side === 'over') return `會超 ${n1(value - hi)} g`;
+        if (side === 'under') return `還差 ${n1(lo - value)} g 才到下界`;
+        return `還有 ${n1(hi - value)} g 到上界`;
+      };
       const macroLine = E('div', {
         dataset: { testid: 'hint-macros' },
-        style: { marginTop: '6px', color: (cOver > 0 || fOver > 0) ? TK.alertInk : TK.ink70 },
-      }, `碳水${cOver > 0 ? `會超 ${n1(cOver)} g` : `還剩 ${n1(-cOver)} g`}、脂肪${fOver > 0 ? `會超 ${n1(fOver)} g` : `還剩 ${n1(-fOver)} g`}。`);
+        style: { marginTop: '6px', color: (cSide === 'over' || fSide === 'over') ? TK.alertInk : TK.ink70 },
+      }, `碳水${bandGapText(cSide, afterC, macro.carb.lo, macro.carb.hi)}、脂肪${bandGapText(fSide, afterF, macro.fat.lo, macro.fat.hi)}。`);
       hintEl.appendChild(macroLine);
     }
 

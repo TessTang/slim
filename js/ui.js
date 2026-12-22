@@ -125,7 +125,7 @@ function textWidth(text, size) {
 // 界線文字會壓在紅斜線禁區或虛線上，底下墊一塊底色才讀得到。
 function labelWithPlate({ x, y, anchor, text, size, cls }) {
   const w = textWidth(text, size) + 8;
-  const plateX = anchor === 'end' ? x - w + 4 : x - 4;
+  const plateX = anchor === 'end' ? x - w + 4 : (anchor === 'middle' ? x - w / 2 : x - 4);
   return [
     svgEl('rect', { x: plateX, y: y - size + 1, width: w, height: size + 6, class: 'g-plate' }),
     svgEl('text', { x, y, 'text-anchor': anchor, class: cls, text }),
@@ -135,13 +135,23 @@ function labelWithPlate({ x, y, anchor, text, size, cls }) {
 // floorMin：「最低要吃多少」的那條線（只有上限型用得到，null＝不畫）。
 // baseLine：有氧加上去之前的基礎上限。給了而且小於 target，就把中間那段單獨畫成一條帶子，
 //           讓「這塊空間是有氧換來的、不吃也可以」看得出來。
+// bandLo／bandHi：區間型（kind='band'）專用的正常區間兩端。碳水用這種——
+//   兩端都不正常：高於上界是超，低於下界也要提醒。所以它不是 ceiling 也不是 floor，
+//   是第三種。上界沿用 ceiling 的那套（紅斜線禁區＋實心上限線），下界沿用 floor 的
+//   那套（虛線＋不足時的橫線網底），中間那塊單獨畫成「正常區間」。
 export function gauge({
   kind, value, target, unit = '', label = '', height = 164, compact = false,
-  floorMin = null, baseLine = null,
+  floorMin = null, baseLine = null, bandLo = null, bandHi = null,
 }) {
+  const isBand = kind === 'band';
   const isCeiling = kind === 'ceiling';
+  // 上界側的畫法三者共用，所以把「有上界」單獨拉出來，不要到處寫 isCeiling || isBand。
+  const hasCap = isCeiling || isBand;
   const val = Number.isFinite(value) ? value : 0;
-  const mark = Number.isFinite(target) ? target : 0;
+  const lo = isBand && Number.isFinite(bandLo) ? bandLo : 0;
+  const mark = isBand
+    ? (Number.isFinite(bandHi) ? bandHi : 0)
+    : (Number.isFinite(target) ? target : 0);
   const h = Math.max(80, height);
   const W = 168;
   const top = 26;
@@ -149,24 +159,26 @@ export function gauge({
   const { axisMax, minorStep, majors } = gaugeAxis(val, mark);
   const yOf = (v) => bottom - (Math.max(0, Math.min(v, axisMax)) / axisMax) * h;
 
-  const colX = isCeiling ? 62 : 38;
+  const colX = hasCap ? 62 : 38;
   const colW = 68;
   const colR = colX + colW;
   const markY = yOf(mark);
+  const loY = yOf(lo);
   const valY = yOf(val);
-  const over = isCeiling && val > mark;
-  const short = !isCeiling && val < mark;
+  const over = hasCap && val > mark;
+  // 不足的判定：floor 比目標、band 比下界。band 在 lo=0 時不可能不足。
+  const short = isBand ? val < lo : (!isCeiling && val < mark);
   const uid = `${kind}-${Math.round(h)}-${Math.round(mark)}`;
 
-  const tickIn = isCeiling ? colX - 2 : colR + 2;
-  const tickMid = isCeiling ? colX - 8 : colR + 8;
-  const tickOut = isCeiling ? colX - 14 : colR + 14;
-  const lblX = isCeiling ? colX - 20 : colR + 20;
-  const lblAnchor = isCeiling ? 'end' : 'start';
+  const tickIn = hasCap ? colX - 2 : colR + 2;
+  const tickMid = hasCap ? colX - 8 : colR + 8;
+  const tickOut = hasCap ? colX - 14 : colR + 14;
+  const lblX = hasCap ? colX - 20 : colR + 20;
+  const lblAnchor = hasCap ? 'end' : 'start';
 
-  const gapText = isCeiling
+  const gapText = over
     ? `超出 ${Math.round(val - mark)}`
-    : `缺 ${Math.round((mark - val) * 10) / 10} ${unit}`.trim();
+    : `缺 ${Math.round(((isBand ? lo : mark) - val) * 10) / 10} ${unit}`.trim();
 
   const kids = [];
 
@@ -183,7 +195,7 @@ export function gauge({
   kids.push(svgEl('rect', { x: colX, y: top, width: colW, height: h, class: 'g-slot' }));
   kids.push(svgEl('rect', { x: colX, y: top, width: colW, height: h, class: 'g-slot-edge' }));
 
-  if (isCeiling && markY > top) {
+  if (hasCap && markY > top) {
     kids.push(svgEl('rect', {
       x: colX, y: top, width: colW, height: markY - top,
       fill: `url(#slim-forbid-${uid})`,
@@ -205,7 +217,9 @@ export function gauge({
     if (baseY - markY >= 15) {
       kids.push(svgEl('text', {
         x: colX + colW / 2, y: (markY + baseY) / 2 + 4, 'text-anchor': 'middle',
-        class: 'g-band-text', text: `有氧 +${Math.round(cardioKcal)}`,
+        // 這裡的數字是 mark − baseLine，也就是「真的加回去的那一段」，
+        // 不是使用者輸入的有氧熱量（2026-12-22 起只回補一半）。字樣要講清楚是回補。
+        class: 'g-band-text', text: `有氧回補 +${Math.round(cardioKcal)}`,
       }));
     }
   }
@@ -221,9 +235,10 @@ export function gauge({
   }
 
   const fillTop = over ? markY : valY;
+  const fillClass = isBand ? 'g-fill-band' : (isCeiling ? 'g-fill-ceiling' : 'g-fill-floor');
   kids.push(svgEl('rect', {
     x: colX, y: fillTop, width: colW, height: Math.max(0, bottom - fillTop),
-    class: isCeiling ? 'g-fill-ceiling' : 'g-fill-floor',
+    class: fillClass,
   }));
   if (over) {
     kids.push(svgEl('rect', {
@@ -231,11 +246,21 @@ export function gauge({
     }));
   }
   if (short) {
+    // 不足那一段的上緣：floor 比的是目標，band 比的是下界。
+    const shortTop = isBand ? loY : markY;
     kids.push(svgEl('rect', {
-      x: colX, y: markY, width: colW, height: valY - markY, fill: `url(#slim-short-${uid})`,
+      x: colX, y: shortTop, width: colW, height: valY - shortTop, fill: `url(#slim-short-${uid})`,
     }));
     kids.push(svgEl('rect', {
-      x: colX, y: markY, width: colW, height: valY - markY, class: 'g-short-box',
+      x: colX, y: shortTop, width: colW, height: valY - shortTop, class: 'g-short-box',
+    }));
+  }
+
+  // 正常區間畫在填充「之上」，低不透明度當一層色膜。畫在底下的話，吃超過上界那天
+  // 整塊帶子會被藍色填充完全蓋掉——而那正是最需要看到帶子在哪的一天。
+  if (isBand && loY > markY) {
+    kids.push(svgEl('rect', {
+      x: colX, y: markY, width: colW, height: loY - markY, class: 'g-band-norm',
     }));
   }
 
@@ -256,7 +281,36 @@ export function gauge({
   }
 
   const midX = colX + colW / 2;
-  if (isCeiling) {
+  if (isBand) {
+    // 上界用實心橫條（同 ceiling），下界用虛線（同 floor）——兩種線型不同，
+    // 才看得出「上面那條是不准越過、下面那條是不要低於」。
+    kids.push(svgEl('rect', {
+      x: colX - 16, y: markY - 3.5, width: colW + 32, height: 3.5,
+      class: over ? 'g-line-alert' : 'g-line-bone',
+    }));
+    // 下界沒到**不轉警示色**。蛋白那條下限線在還沒填滿時也不是紅的，理由一樣：
+    // 早上十點碳水當然還沒到下界，那不是做錯事。紅色只留給「超出上界」——
+    // 否則整個上午三根條子裡有一根是紅的，紅色就不再是訊號了。
+    kids.push(svgEl('line', {
+      x1: colX - 16, y1: loY, x2: colR + 16, y2: loY, class: 'g-band-floor',
+    }));
+    // 兩端都要提醒，所以不畫方向箭頭——畫了會變成只在講其中一邊。
+    //
+    // 「超出／缺」那句話放在帶子正中央，不另外開一個標籤：上界標籤在帶子上方、
+    // 下界標籤在帶子下方，第三個標籤無論放哪一邊都會疊到其中一個（實測過，
+    // 超出時上界標籤會掉進帶子裡壓在下界標籤上）。帶子中央是唯一不會撞的位置。
+    const bandText = over
+      ? `超出 ${Math.round(val - mark)}`
+      : (short ? `缺 ${Math.round((lo - val) * 10) / 10}` : (compact ? '正常' : '正常區間'));
+    // 帶子夠厚才放得下那行字（13px 的字要 15px 的高度）。
+    // 吃到帶子裡面時這行字會壓在藍色填充上（深藍對中藍只有 2:1），所以墊底色塊。
+    if (loY - markY >= 15) {
+      kids.push(...labelWithPlate({
+        x: midX, y: (markY + loY) / 2 + 4, anchor: 'middle', text: bandText, size: 12,
+        cls: `g-band-text${over ? ' is-alert' : ''}`,
+      }));
+    }
+  } else if (isCeiling) {
     kids.push(svgEl('rect', {
       x: colX - 16, y: markY - 3.5, width: colW + 32, height: 3.5,
       class: over ? 'g-line-alert' : 'g-line-bone',
@@ -283,17 +337,34 @@ export function gauge({
   // 超過上限時標籤移到線下方，否則會蓋住線上那截紅色超出量。
   const markSize = compact ? 11 : 13;
   kids.push(...labelWithPlate({
-    x: isCeiling ? colX + 2 : colR - 2,
-    y: over ? markY + 22 : markY - 11,
-    anchor: isCeiling ? 'start' : 'end',
-    text: isCeiling
-      ? (over && !compact ? gapText : `上限 ${Math.round(mark)}`)
-      : `目標 ${Math.round(mark)}`,
+    x: hasCap ? colX + 2 : colR - 2,
+    // ceiling 超出時把標籤移到線「下方」（否則會蓋住線上那截紅色）；band 不能這樣做，
+    // 線下方是帶子、已經被下界標籤與中央那行字佔滿，所以改成移到紅色那截的「上方」。
+    y: isBand
+      ? (over ? Math.max(top + 12, valY - 11) : markY - 11)
+      : (over ? markY + 22 : markY - 11),
+    anchor: hasCap ? 'start' : 'end',
+    text: isBand
+      ? `上界 ${Math.round(mark)}`
+      : (isCeiling
+        ? (over && !compact ? gapText : `上限 ${Math.round(mark)}`)
+        : `目標 ${Math.round(mark)}`),
     size: markSize,
     cls: `g-mark${over ? ' is-alert' : ''}${compact ? ' is-compact' : ''}`,
   }));
+  // 下界的標籤放在那條虛線「下方」15px，不是帶子裡面——帶子中央已經有「正常區間」
+  // 那行字，擺進去會疊在一起。墊了底色塊所以壓在填充上也讀得到。
+  if (isBand) {
+    kids.push(...labelWithPlate({
+      x: colX + 2, y: loY + 15, anchor: 'start',
+      text: `下界 ${Math.round(lo)}`,
+      size: markSize,
+      cls: `g-mark${compact ? ' is-compact' : ''}`,
+    }));
+  }
 
-  if (!compact && short) {
+  // band 的「缺多少」已經寫在帶子中央，這裡再畫一個就會疊到下界標籤上。
+  if (!compact && short && !isBand) {
     const gapY = Math.min(bottom - 9, Math.max(markY + 24, valY - 10));
     kids.push(...labelWithPlate({
       x: colX + 6, y: gapY, anchor: 'start', text: gapText, size: 13, cls: 'g-gap',
@@ -306,13 +377,15 @@ export function gauge({
     text: label || unit,
   }));
 
-  const title = isCeiling
-    ? `${label || unit} ${Math.round(val)}，上限 ${Math.round(mark)}`
-    : `${label || unit} ${Math.round(val * 10) / 10}，下限 ${Math.round(mark)}`;
+  const title = isBand
+    ? `${label || unit} ${Math.round(val * 10) / 10}，正常區間 ${Math.round(lo)}~${Math.round(mark)}`
+    : (isCeiling
+      ? `${label || unit} ${Math.round(val)}，上限 ${Math.round(mark)}`
+      : `${label || unit} ${Math.round(val * 10) / 10}，下限 ${Math.round(mark)}`);
 
   return svgEl('svg', {
     viewBox: `0 0 ${W} ${bottom + 40}`,
-    class: `slim-gauge ${isCeiling ? 'is-ceiling' : 'is-floor'}`,
+    class: `slim-gauge ${isBand ? 'is-band' : (isCeiling ? 'is-ceiling' : 'is-floor')}`,
     role: 'img',
     'aria-label': title,
   }, kids);

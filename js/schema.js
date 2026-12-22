@@ -22,6 +22,14 @@ export const FOOD_SOURCES = [
 ];
 
 // 2026-12-08：身高、年齡、目標體重、目標體脂原本寫的是 Tess 本人的數字。
+// 碳水的正常區間（佔當日熱量上限的百分比）。2026-12-22 Tess 指定 35~45%。
+// 放在 schema 而不是 nutrition，是因為 nutrition 會 import schema（反向會變循環相依）。
+// 注意：一般參考區間（AMDR）是碳水佔「實際攝取熱量」45~65%，35~45% 是刻意偏低碳的
+// 減脂設定，且本專案的分母是「當日熱量上限」不是實際攝取——兩處都與 AMDR 不同，
+// 要改之前先回去看 .claude/reports/20261222-carb-gap-inventory.md 的推導。
+export const CARB_PCT_LO = 35;
+export const CARB_PCT_HI = 45;
+
 // repo 公開，個人身體資料不留在原始碼裡，所以這四個預設成 null，
 // 登入之後在「資料與設定 → 目標設定」自己填。其餘是純粹的 app 預設值。
 export const DEFAULT_PROFILE = {
@@ -33,14 +41,14 @@ export const DEFAULT_PROFILE = {
   // 最低攝取：量柱上那條「不要低於這裡」的線。null＝不畫。
   // 它是她自己決定的數字（通常取 InBody 的 BMR），不是程式算出來的，所以放 profile。
   kcalFloor: null,
-  // 脂肪目標是「上限」不是目標（熱量額度裡分給脂肪的那一塊），45 g 約是 1300 kcal 的 31%。
-  // 下限那兩個和 kcalFloor 同性質：量柱上畫一條「不要低於這裡」的線，不硬擋。
-  // null＝不畫。預設 null 的理由同身高年齡——那是她自己決定的數字，不是程式算得出來的。
-  fatTargetG: 45,
+  // 2026-12-22 起脂肪不再是自己設的上限，而是推導值：熱量上限扣掉蛋白與碳水之後剩下的
+  // 那塊。所以 fatTargetG 與 carbCapG／carbFloorG 三個欄位退場（舊 profile 裡還留著的那
+  // 幾個 key 不會有人讀，不必清）。保留的只有 fatFloorG：脂肪吃太低會影響荷爾蒙，那條
+  // 底線得留著，性質同 kcalFloor——量柱上畫一條線，不硬擋。null＝不畫。
   fatFloorG: null,
-  carbFloorG: null,
-  // 碳水上限的封頂。有氧燒很多的那天，算出來的額度會先被它壓下來（見 nutrition.macroTargets）。
-  carbCapG: 150,
+  // 碳水正常區間，佔當日熱量上限的百分比。兩端都是「不正常」：低於下界也要提醒。
+  carbPctLo: CARB_PCT_LO,
+  carbPctHi: CARB_PCT_HI,
   tdeeFormula: 1750,
   activityFactor: 1.375,
   waterTargetMl: 2000,

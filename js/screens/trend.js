@@ -1,6 +1,6 @@
 import { el, clear } from '../ui.js';
 import { SOURCES } from '../schema.js';
-import { addDays, dateRange, dayTotals, kcalCeiling, movingAverage, measuredTdee } from '../nutrition.js';
+import { addDays, dateRange, dayTotals, kcalCeiling, macroTargets, bandSide, movingAverage, measuredTdee } from '../nutrition.js';
 import { TK, SANS } from '../tokens.js';
 import { card, sunkInput, pill } from '../skin.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
@@ -222,12 +222,19 @@ function lineChart({ dates, series, unit, decimals }) {
   return wrap;
 }
 
-function barChart({ dates, values, limits, limitLabel, unit }) {
+// bandLo/bandHi：逐日的正常區間下界/上界（碳水用，跟著當天有氧浮動，不是固定線）。
+// 不傳這兩個參數時，整段行為與原本的單一上限線版本逐行相同——kcal／蛋白兩張既有圖
+// 不會因為這次擴充而變一個像素。
+function barChart({ dates, values, limits, limitLabel, unit, bandLo, bandHi, bandLabel, todayDate }) {
   const g = GEO;
   const plotW = g.w - g.l - g.r;
   const step = plotW / Math.max(1, dates.length);
   const bw = Math.max(3, Math.min(24, step - 2));
-  const all = values.filter((v) => v != null).concat(limits.filter((v) => v != null));
+  const hasBand = !!(bandLo && bandHi);
+  const all = values.filter((v) => v != null)
+    .concat((limits || []).filter((v) => v != null))
+    .concat(hasBand ? bandLo.filter((v) => v != null) : [])
+    .concat(hasBand ? bandHi.filter((v) => v != null) : []);
   const hi = all.length ? Math.max.apply(null, all) : 1;
   const ticks = niceTicks(0, hi * 1.02, 5);
   const yHi = ticks[ticks.length - 1];
@@ -239,12 +246,71 @@ function barChart({ dates, values, limits, limitLabel, unit }) {
   });
   svg.appendChild(axes(dates, ticks, yOf, (v) => String(Math.round(v))));
 
+  if (hasBand) {
+    // 陰影帶畫在柱子之前（先鋪底再疊柱），區間逐日不同所以用「每天一段梯形」接起來，
+    // 遇到沒有資料的那天（lo/hi 任一為 null）就斷開、分段各自封閉。
+    let run = [];
+    const flushBand = () => {
+      if (!run.length) return;
+      const top = [];
+      const bottom = [];
+      run.forEach((i) => {
+        const x0 = g.l + step * i;
+        const x1 = g.l + step * (i + 1);
+        top.push([x0, yOf(bandHi[i])], [x1, yOf(bandHi[i])]);
+        bottom.unshift([x0, yOf(bandLo[i])], [x1, yOf(bandLo[i])]);
+      });
+      const pts = top.concat(bottom);
+      const areaD = pts.map((p, k) => (k === 0 ? 'M' : 'L') + p[0] + ' ' + p[1]).join(' ') + ' Z';
+      const area = sv('path', { d: areaD, fill: TK.accentSoft, stroke: 'none' });
+      area.dataset.band = '1';
+      svg.appendChild(area);
+      const edge = (vals) => {
+        const pp = [];
+        run.forEach((i) => {
+          const x0 = g.l + step * i;
+          const x1 = g.l + step * (i + 1);
+          pp.push([x0, yOf(vals[i])], [x1, yOf(vals[i])]);
+        });
+        const ed = pp.map((p, k) => (k === 0 ? 'M' : 'L') + p[0] + ' ' + p[1]).join(' ');
+        svg.appendChild(sv('path', { d: ed, fill: 'none', stroke: TK.accentInk, 'stroke-width': 1.3, opacity: 0.7 }));
+      };
+      edge(bandHi);
+      edge(bandLo);
+      if (bandLabel) {
+        const firstI = run[0];
+        const labelY = Math.max(g.t + 11, yOf(bandHi[firstI]) - 7);
+        svg.appendChild(sv('text', {
+          x: Math.min(g.l + step * firstI + 1, g.w - g.r - 60), y: labelY,
+          fill: TK.ink, 'font-size': 12, 'font-weight': 700,
+        }, bandLabel));
+      }
+      run = [];
+    };
+    dates.forEach((_, i) => {
+      if (bandLo[i] != null && bandHi[i] != null) run.push(i); else flushBand();
+    });
+    flushBand();
+  }
+
   let overCount = 0;
   dates.forEach((d, i) => {
     const v = values[i];
     if (v == null || v <= 0) return;
-    const lim = limits[i];
-    const over = lim != null && v > lim;
+    let over;
+    if (hasBand) {
+      const lo = bandLo[i];
+      const hiB = bandHi[i];
+      // 過完的那幾天，低於下界跟超出上界一樣是「吃得不對」，兩端都轉紅。
+      // 但區間的最後一格通常就是今天，而今天還沒吃完——早上第一餐之後碳水當然離
+      // 下界很遠，那不是做錯事。所以今天這一根只看有沒有超出上界，和今日頁、
+      // 打食物頁同一個決定（紅色只留給真的超出的情況）。
+      const soFar = d === todayDate;
+      over = lo != null && hiB != null && (v > hiB || (!soFar && v < lo));
+    } else {
+      const lim = limits[i];
+      over = lim != null && v > lim;
+    }
     if (over) overCount += 1;
     const x = g.l + step * (i + 0.5) - bw / 2;
     const y = yOf(v);
@@ -256,32 +322,43 @@ function barChart({ dates, values, limits, limitLabel, unit }) {
     svg.appendChild(bar);
   });
 
-  const limPts = [];
-  dates.forEach((d, i) => {
-    const lim = limits[i];
-    if (lim == null) return;
-    const x0 = g.l + step * i;
-    const x1 = g.l + step * (i + 1);
-    limPts.push([x0, yOf(lim), x1]);
-  });
-  if (limPts.length) {
-    const d = limPts.map((p, k) => (k === 0 ? 'M' + p[0] + ' ' + p[1] : 'L' + p[0] + ' ' + p[1]) + ' L' + p[2] + ' ' + p[1]).join(' ');
-    const line = sv('path', { d, fill: 'none', stroke: TK.ink, 'stroke-width': 2, 'stroke-linejoin': 'round' });
-    line.dataset.limitLine = '1';
-    svg.appendChild(line);
-    const labelY = Math.max(g.t + 11, limPts[0][1] - 7);
-    svg.appendChild(sv('text', {
-      x: Math.min(limPts[0][0] + 1, g.w - g.r - 60), y: labelY,
-      fill: TK.ink, 'font-size': 12, 'font-weight': 700,
-    }, limitLabel));
+  if (!hasBand) {
+    const limPts = [];
+    dates.forEach((d, i) => {
+      const lim = limits[i];
+      if (lim == null) return;
+      const x0 = g.l + step * i;
+      const x1 = g.l + step * (i + 1);
+      limPts.push([x0, yOf(lim), x1]);
+    });
+    if (limPts.length) {
+      const d = limPts.map((p, k) => (k === 0 ? 'M' + p[0] + ' ' + p[1] : 'L' + p[0] + ' ' + p[1]) + ' L' + p[2] + ' ' + p[1]).join(' ');
+      const line = sv('path', { d, fill: 'none', stroke: TK.ink, 'stroke-width': 2, 'stroke-linejoin': 'round' });
+      line.dataset.limitLine = '1';
+      svg.appendChild(line);
+      const labelY = Math.max(g.t + 11, limPts[0][1] - 7);
+      svg.appendChild(sv('text', {
+        x: Math.min(limPts[0][0] + 1, g.w - g.r - 60), y: labelY,
+        fill: TK.ink, 'font-size': 12, 'font-weight': 700,
+      }, limitLabel));
+    }
   }
 
   const wrap = E('div', { style: { position: 'relative' } });
   wrap.appendChild(svg);
   tipLayer(wrap, svg, dates, (i) => {
     const v = values[i];
-    const lim = limits[i];
     if (v == null) return '';
+    if (hasBand) {
+      const lo = bandLo[i];
+      const hiB = bandHi[i];
+      const side = lo != null && hiB != null ? bandSide(v, lo, hiB) : null;
+      const rangeTxt = lo != null && hiB != null ? Math.round(lo) + '~' + Math.round(hiB) + ' ' + unit : '';
+      const sideTxt = side === 'over' ? '偏高' : side === 'under' ? '偏低' : '';
+      return '<div>' + dates[i] + '</div><b>' + Math.round(v) + ' ' + unit + '</b>' +
+        (rangeTxt ? ' / ' + rangeTxt : '') + (sideTxt ? '<br>' + sideTxt : '');
+    }
+    const lim = limits[i];
     const over = lim != null && v > lim;
     return '<div>' + dates[i] + '</div><b>' + Math.round(v) + ' ' + unit + '</b>' +
       (lim != null ? ' / ' + Math.round(lim) + ' ' + unit : '') +
@@ -331,6 +408,7 @@ const METRICS = [
   { id: 'girth', label: '圍度' },
   { id: 'kcal', label: '每日熱量' },
   { id: 'protein', label: '每日蛋白' },
+  { id: 'carb', label: '每日碳水' },
 ];
 
 const GIRTHS = [
@@ -446,47 +524,77 @@ export default {
       state.days.forEach((d) => { byDate[d.date] = d; });
       const values = [];
       const limits = [];
+      const bandLo = [];
+      const bandHi = [];
       dates.forEach((d) => {
         const day = byDate[d];
         if (!day) {
           values.push(null);
           limits.push(kind === 'protein' ? ctx.profile.proteinTargetG : null);
+          bandLo.push(null);
+          bandHi.push(null);
           return;
         }
         const t = dayTotals(day);
         if (kind === 'kcal') {
           values.push(t.kcal);
           limits.push(kcalCeiling(ctx.profile, day).ceiling);
+          bandLo.push(null);
+          bandHi.push(null);
+        } else if (kind === 'carb') {
+          values.push(t.carb);
+          limits.push(null);
+          // 區間逐日不同：跟著當天的有氧回補量浮動，所以不能只取一次就套用到整段區間。
+          const carb = macroTargets(ctx.profile, day).carb;
+          bandLo.push(carb.lo);
+          bandHi.push(carb.hi);
         } else {
           values.push(t.protein);
           limits.push(ctx.profile.proteinTargetG);
+          bandLo.push(null);
+          bandHi.push(null);
         }
       });
       const logged = values.filter((v) => v != null && v > 0).length;
+      const titleText = kind === 'kcal' ? '每日熱量 kcal' : kind === 'carb' ? '每日碳水 g' : '每日蛋白 g';
+      const capText = kind === 'kcal'
+        ? '白線是當日上限，已經把有氧消耗的一半加回去，所以每天的高度不一樣。超過上限的那幾天是警示色。'
+        : kind === 'carb'
+          ? '陰影帶是當天的正常區間（當日上限的 35%~45%），同樣跟著有氧回補浮動，所以帶子每天寬窄不一樣。落在帶子外面（偏高或偏低）的那幾天是警示色；今天還沒吃完，只有超出上界才算。'
+          : '白線是每日目標 ' + ctx.profile.proteinTargetG + ' g。減脂期蛋白要吃滿，肌肉才留得住。';
       const box = E('div', { style: card() },
-        E('div', { style: { fontSize: '14px', fontWeight: '700', paddingBottom: '2px' } },
-          kind === 'kcal' ? '每日熱量 kcal' : '每日蛋白 g'),
-        E('div', { style: { fontSize: '13px', color: TK.ink70, lineHeight: '1.7', paddingBottom: '8px' } },
-          kind === 'kcal'
-            ? '白線是當日上限，已經把有氧消耗加回去，所以每天的高度不一樣。超過上限的那幾天是警示色。'
-            : '白線是每日目標 ' + ctx.profile.proteinTargetG + ' g。減脂期蛋白要吃滿，肌肉才留得住。'));
+        E('div', { style: { fontSize: '14px', fontWeight: '700', paddingBottom: '2px' } }, titleText),
+        E('div', { style: { fontSize: '13px', color: TK.ink70, lineHeight: '1.7', paddingBottom: '8px' } }, capText));
       if (!logged) {
         box.appendChild(E('p', { style: { fontSize: '15px', lineHeight: '1.8', color: TK.ink70, padding: '20px 0' } },
           '這段區間沒有任何飲食紀錄，畫不出柱狀圖。'));
         return box;
       }
       const chart = barChart({
-        dates, values, limits,
-        limitLabel: kind === 'kcal' ? '當日上限' : '目標 ' + ctx.profile.proteinTargetG,
+        dates, values,
+        limits: kind === 'carb' ? [] : limits,
+        bandLo: kind === 'carb' ? bandLo : null,
+        bandHi: kind === 'carb' ? bandHi : null,
+        bandLabel: kind === 'carb' ? '正常區間' : null,
+        todayDate: ctx.date,
+        limitLabel: kind === 'kcal' ? '當日上限' : kind === 'protein' ? '目標 ' + ctx.profile.proteinTargetG : null,
         unit: kind === 'kcal' ? 'kcal' : 'g',
       });
       box.appendChild(chart);
-      box.appendChild(legend([
-        { swatch: SERIES_COLOR.gym, label: kind === 'kcal' ? '當日攝取' : '當日蛋白', block: true },
-        { swatch: TK.alert, label: kind === 'kcal' ? '超過上限的那天' : '超過目標的那天', block: true },
-      ]));
+      box.appendChild(legend(kind === 'carb'
+        ? [
+          { swatch: TK.accentSoft, label: '每日正常區間', block: true },
+          { swatch: SERIES_COLOR.gym, label: '落在區間內', block: true },
+          { swatch: TK.alert, label: '區間外（偏高或偏低）', block: true },
+        ]
+        : [
+          { swatch: SERIES_COLOR.gym, label: kind === 'kcal' ? '當日攝取' : '當日蛋白', block: true },
+          { swatch: TK.alert, label: kind === 'kcal' ? '超過上限的那天' : '超過目標的那天', block: true },
+        ]));
       box.appendChild(E('p', { style: { fontSize: '13px', color: TK.ink62 } }, '有紀錄 ' + logged + ' 天 · ' +
-        (kind === 'kcal' ? '超過上限 ' + chart.dataset.overDays + ' 天' : '達標 ' + chart.dataset.overDays + ' 天')));
+        (kind === 'kcal' ? '超過上限 ' + chart.dataset.overDays + ' 天'
+          : kind === 'carb' ? '落在區間外 ' + chart.dataset.overDays + ' 天'
+            : '達標 ' + chart.dataset.overDays + ' 天')));
       return box;
     }
 
@@ -593,7 +701,9 @@ export default {
         return E('div', {}, girthBar(), weightLike((m) => m[state.girth], 'cm', 1, gg.label + ' cm',
           '體重不動但圍度在減，就是體組成在改善，那是成功。實線是 7 日移動平均，淡點是原始值。'));
       }
-      return dayChart(state.metric === 'kcal' ? 'kcal' : 'protein');
+      // weight/bodyFat/girth 已經在上面各自 return 過了，到這裡只剩 kcal/protein/carb 三種
+      // 柱狀圖指標，state.metric 本身就是 dayChart 要的 kind，直接傳下去。
+      return dayChart(state.metric);
     }
 
     function render() {

@@ -2,8 +2,8 @@
 // 契約：.claude/architecture.md §2 store、§3 nutrition、§4 ui、§5 畫面。
 import { MEALS, SOURCES, copyDayItem, foodIdentityKey } from '../schema.js';
 import {
-  dayTotals, mealTotals, kcalCeiling, macroTargets, proteinGap, scaleFood, addDays, todayKey,
-  foodFromPortion, allowedBasis,
+  dayTotals, mealTotals, kcalCeiling, macroTargets, bandSide, carbSharePct, proteinGap,
+  CARDIO_REFUND, scaleFood, addDays, todayKey, foodFromPortion, allowedBasis,
 } from '../nutrition.js';
 import { el, clear, fmt, gauge, numberStepper, toast } from '../ui.js';
 import { TK, SANS, MONO, COND } from '../tokens.js';
@@ -75,7 +75,7 @@ export default {
         expanded = expanded === which ? null : which;
         render();
       }));
-      root.appendChild(twinGauges(totals, ceil, ctx.profile, (which) => {
+      root.appendChild(twinGauges(totals, ceil, macro, ctx.profile, (which) => {
         expanded = expanded === which ? null : which;
         render();
       }));
@@ -134,19 +134,27 @@ export default {
           E('div', { style: { fontSize: '13px', color: TK.ink70, letterSpacing: '2px' } }, opts.cap),
           E('div', { style: { display: 'flex', alignItems: 'baseline', gap: '5px' } },
             E('span', { style: { fontFamily: COND, fontSize: '42px', fontWeight: '700', lineHeight: '1', color: opts.tone } }, opts.big),
+            // nowrap：區間型那兩格的 "/ 114~146 g" 在 390px 下會從「146」與「g」之間
+            // 斷開，讀起來像兩個數字。整串一起換行才看得懂。
             E('span', {
               dataset: { testid: opts.limitTestid },
-              style: { fontFamily: MONO, fontSize: '14px', color: TK.ink62 },
+              style: { fontFamily: MONO, fontSize: '14px', color: TK.ink62, whiteSpace: 'nowrap' },
             }, opts.small)),
           E('div', { style: { fontSize: '13px', color: opts.noteTone || TK.ink70, marginTop: '3px' } }, opts.note));
         return c;
       };
-      // 上限型的那三格（熱量／碳水／脂肪）講的都是同一件事：還有多少可以吃、或超了多少。
-      const ceilNote = (value, limit, unit) => {
-        const rest = limit - value;
-        return rest >= 0 ? `還有 ${n0(rest)} ${unit}` : `已超出 ${n0(-rest)} ${unit}`;
+      // 區間型的那兩格（碳水／脂肪）。三種狀態都要講得出來——只講「還有多少」的話，
+      // 低於下界那天會顯示「還有 -5 g」這種讀不懂的句子。
+      //
+      // 「還沒到下界」刻意**不轉警示色**：早上十點碳水當然還沒到，那不是做錯事。
+      // 蛋白那格沒填滿時也是一樣的處理。紅色只留給超出上界。
+      const bandNote = (value, lo, hi, unit) => {
+        const side = bandSide(value, lo, hi);
+        if (side === 'over') return `已超出 ${n1(value - hi)} ${unit}`;
+        if (side === 'under') return `還差 ${n1(lo - value)} ${unit} 到下界`;
+        return `區間內，還可吃 ${n1(hi - value)} ${unit}`;
       };
-      const ceilTone = (value, limit) => (value <= limit ? TK.ink70 : TK.alertInk);
+      const bandTone = (value, lo, hi) => (bandSide(value, lo, hi) === 'over' ? TK.alertInk : TK.ink70);
 
       const row = (...cells) => E('div', { style: { display: 'flex' } }, ...cells);
       return E('div', { style: card({ padding: '2px 2px' }) },
@@ -172,33 +180,52 @@ export default {
         row(
           cell({
             which: 'carb', divider: true, cap: '碳水', tone: TK.ink,
-            big: n0(totals.carb), small: `/ ${n0(macro.carb.ceiling)} g`, limitTestid: 'carb-ceiling',
-            // 封頂有沒有真的在擋，要在這一格就看得到——不然她會以為今天的額度算錯了。
-            note: ceilNote(totals.carb, macro.carb.ceiling, 'g')
-              + (macro.carb.capped ? `（封頂 ${n0(macro.carb.cap)}）` : ''),
-            noteTone: ceilTone(totals.carb, macro.carb.ceiling),
+            big: n0(totals.carb),
+            small: `/ ${n0(macro.carb.lo)}~${n0(macro.carb.hi)} g`, limitTestid: 'carb-band',
+            note: bandNote(totals.carb, macro.carb.lo, macro.carb.hi, 'g'),
+            noteTone: bandTone(totals.carb, macro.carb.lo, macro.carb.hi),
           }),
           cell({
             which: 'fat', divider: false, cap: '脂肪', tone: TK.ink,
-            big: n0(totals.fat), small: `/ ${n0(macro.fat.ceiling)} g`, limitTestid: 'fat-ceiling',
-            note: ceilNote(totals.fat, macro.fat.ceiling, 'g'),
-            noteTone: ceilTone(totals.fat, macro.fat.ceiling),
+            big: n0(totals.fat),
+            small: `/ ${n0(macro.fat.lo)}~${n0(macro.fat.hi)} g`, limitTestid: 'fat-band',
+            note: bandNote(totals.fat, macro.fat.lo, macro.fat.hi, 'g'),
+            noteTone: bandTone(totals.fat, macro.fat.lo, macro.fat.hi),
           })));
     }
 
-    function twinGauges(totals, ceil, profile, onOpen) {
-      const wrap = (which, svg) => E('div', {
-        onclick: () => onOpen(which),
-        dataset: { testid: `gauge-${which}` },
-        style: { flex: '1', cursor: 'pointer' },
-      }, svg);
-      return E('div', { style: card({ display: 'flex', padding: '10px 6px 0' }) },
-        wrap('kcal', gauge({
+    // 三軌量柱。2026-12-22 從兩軌改成三軌，順手把版面改成「依陣列長度排」——
+    // 原本是兩個呼叫中間硬插一條分隔線，加第三根就得再插一條、加第四根再插一條。
+    // 現在加脂肪那根只要往陣列裡多推一筆。
+    function twinGauges(totals, ceil, macro, profile, onOpen) {
+      const cols = [
+        ['kcal', gauge({
           kind: 'ceiling', value: totals.kcal, target: ceil.ceiling, unit: 'kcal', label: 'kcal', height: 164,
           floorMin: profile.kcalFloor, baseLine: ceil.base,
-        })),
-        E('div', { style: { width: '2px', background: TK.cardSunk, margin: '6px 0 40px', borderRadius: '2px' } }),
-        wrap('protein', gauge({ kind: 'floor', value: totals.protein, target: profile.proteinTargetG, unit: 'g', label: '蛋白 g', height: 164 })));
+        })],
+        ['protein', gauge({
+          kind: 'floor', value: totals.protein, target: profile.proteinTargetG,
+          unit: 'g', label: '蛋白 g', height: 164,
+        })],
+        ['carb', gauge({
+          kind: 'band', value: totals.carb, bandLo: macro.carb.lo, bandHi: macro.carb.hi,
+          unit: 'g', label: '碳水 g', height: 164,
+        })],
+      ];
+      const kids = [];
+      cols.forEach(([which, svg], i) => {
+        if (i > 0) {
+          kids.push(E('div', {
+            style: { width: '2px', background: TK.cardSunk, margin: '6px 0 40px', borderRadius: '2px' },
+          }));
+        }
+        kids.push(E('div', {
+          onclick: () => onOpen(which),
+          dataset: { testid: `gauge-${which}` },
+          style: { flex: '1', minWidth: '0', cursor: 'pointer' },
+        }, svg));
+      });
+      return E('div', { style: card({ display: 'flex', padding: '10px 6px 0' }) }, ...kids);
     }
 
     // ---------- 展開的明細 ----------
@@ -225,7 +252,10 @@ export default {
         E('div', { style: { fontSize: '15px', fontWeight: '700', letterSpacing: '1px', marginBottom: '6px' } }, '熱量明細'),
         kvRow('已吃', `${n0(totals.kcal)} kcal`, TK.accentInk),
         kvRow('基礎上限', `${n0(ceil.base)} kcal`),
-        kvRow('有氧加回', ceil.cardio ? `＋${n0(ceil.cardio)} kcal` : '無', ceil.cardio ? TK.ink : TK.ink62),
+        // 2026-12-22 起只回補一半，所以這裡要寫「加回去的那個數」而不是「有氧本身」——
+        // 寫 ＋300 而上限只多了 150，三個數字加起來對不上，而沒有任何測試會紅。
+        kvRow('有氧回補一半', ceil.cardio ? `＋${n0(ceil.refund)} kcal（有氧 ${n0(ceil.cardio)}）` : '無',
+          ceil.cardio ? TK.ink : TK.ink62),
         kvRow('今日上限', `${n0(ceil.ceiling)} kcal`),
         kvRow('還可以吃', `${n0(ceil.ceiling - totals.kcal)} kcal`),
         rows.length
@@ -285,58 +315,70 @@ export default {
     // 不然有氧那天看到額度沒跟著熱量一起漲，只會以為程式算錯了。
     function carbDetail(totals, macro) {
       const c = macro.carb;
-      const rest = c.ceiling - totals.carb;
+      const side = bandSide(totals.carb, c.lo, c.hi);
+      // 回顧用的「實際結構佔比」。分母是實際吃進去的熱量，與上面那條量柱的刻度
+      // （分母是當日上限）刻意不同——兩個數字各回答一個問題，所以兩個都要在。
+      const share = carbSharePct(totals);
       const rows = [
         kvRow('已吃', `${n1(totals.carb)} g`, TK.ink),
         kvRow('基礎上限', `${n0(c.base)} kcal`),
         kvRow('有氧回補一半', c.cardio ? `＋${n0(c.refund)} kcal（有氧 ${n0(c.cardio)}）` : '無',
           c.cardio ? TK.ink : TK.ink62),
-        kvRow('扣掉蛋白', `− ${n0(c.proteinKcal)} kcal`),
-        kvRow('扣掉脂肪', `− ${n0(c.fatKcal)} kcal`),
-        kvRow('算出來的額度', `${n0(c.uncapped)} g`),
+        kvRow('今日熱量上限', `${n0(c.ceiling)} kcal`),
+        kvRow(`下界 ${n0(c.pctLo)} %`, `${n1(c.lo)} g`),
+        kvRow(`上界 ${n0(c.pctHi)} %`, `${n1(c.hi)} g`, TK.accentInk),
       ];
-      if (c.cap !== null) {
-        rows.push(kvRow('封頂', `${n0(c.cap)} g`, c.capped ? TK.accentInk : TK.ink62));
+      if (side === 'over') {
+        rows.push(kvRow('已超出上界', `${n1(totals.carb - c.hi)} g`, TK.alertInk));
+      } else if (side === 'under') {
+        rows.push(kvRow('還差到下界', `${n1(c.lo - totals.carb)} g`, TK.ink));
+      } else {
+        rows.push(kvRow('還可以吃', `${n1(c.hi - totals.carb)} g`, TK.ink));
       }
-      rows.push(kvRow('今日上限', `${n0(c.ceiling)} g`, TK.accentInk));
-      rows.push(kvRow(rest >= 0 ? '還可以吃' : '已超出', `${n0(Math.abs(rest))} g`,
-        rest >= 0 ? TK.ink : TK.alertInk));
-      if (c.floor !== null) {
-        rows.push(kvRow('最低不要低於', `${n0(c.floor)} g`,
-          totals.carb < c.floor ? TK.accentInk : TK.ink62));
-      }
+      rows.push(kvRow('實際結構佔比', share === null ? '還沒吃東西' : `${n1(share)} %`,
+        share === null ? TK.ink62 : TK.ink));
       return panel(
-        E('div', { style: { fontSize: '15px', fontWeight: '700', letterSpacing: '1px', marginBottom: '6px' } }, '碳水額度'),
+        E('div', { style: { fontSize: '15px', fontWeight: '700', letterSpacing: '1px', marginBottom: '6px' } }, '碳水區間'),
         ...rows,
         E('div', { style: { marginTop: '12px', fontSize: '14px', color: TK.ink70, lineHeight: '1.7' } },
-          c.capped
-            ? `今天算出來是 ${n0(c.uncapped)} g，被封頂壓到 ${n0(c.cap)} g。有氧換來的空間不全部吃回去，赤字才留得住。`
-            : '碳水壓低不會多掉脂肪——熱量上限已經卡死，少吃的碳水會變成脂肪補回來。這條線管的是份量感，不是減脂速度。'),
-        c.floor !== null && totals.carb < c.floor
-          ? E('div', { style: { marginTop: '8px', fontSize: '13px', color: TK.ink62, lineHeight: '1.7' } },
-              '低於最低線只是提醒，不是錯。偶爾一天沒關係，天天如此會掉肝醣、重訓會沒力。')
-          : E('span', {}));
+          `碳水是區間不是上限：${n0(c.pctLo)}~${n0(c.pctHi)} % 之間算正常，太低也不對。`
+          + '上面那個區間的分母是「今日熱量上限」，所以它整天固定不動，看得出晚餐還能吃多少飯。'),
+        E('div', { style: { marginTop: '8px', fontSize: '13px', color: TK.ink62, lineHeight: '1.7' } },
+          '「實際結構佔比」的分母換成你今天真的吃下去的熱量，是回顧用的——'
+          + '超出熱量上限那天，這兩個數字會給出不同答案，而減脂看的是絕對量那個。'));
     }
 
     function fatDetail(totals, macro) {
       const f = macro.fat;
-      const rest = f.ceiling - totals.fat;
+      const c = macro.carb;
+      const side = bandSide(totals.fat, f.lo, f.hi);
       const rows = [
         kvRow('已吃', `${n1(totals.fat)} g`, TK.ink),
-        kvRow('今日上限', `${n0(f.ceiling)} g`, TK.accentInk),
-        kvRow(rest >= 0 ? '還可以吃' : '已超出', `${n0(Math.abs(rest))} g`,
-          rest >= 0 ? TK.ink : TK.alertInk),
-        kvRow('佔熱量上限', macro.carb.base > 0 ? `${n0(f.ceiling * 9 / macro.carb.base * 100)} %` : '—'),
+        kvRow('碳水吃到上界時', `${n1(f.lo)} g`),
+        kvRow('碳水吃到下界時', `${n1(f.hi)} g`, TK.accentInk),
       ];
+      if (side === 'over') {
+        rows.push(kvRow('已超出', `${n1(totals.fat - f.hi)} g`, TK.alertInk));
+      } else if (side === 'under') {
+        rows.push(kvRow('還差到下界', `${n1(f.lo - totals.fat)} g`, TK.ink));
+      } else {
+        rows.push(kvRow('還可以吃', `${n1(f.hi - totals.fat)} g`, TK.ink));
+      }
       if (f.floor !== null) {
         rows.push(kvRow('最低不要低於', `${n0(f.floor)} g`,
           totals.fat < f.floor ? TK.accentInk : TK.ink62));
       }
       return panel(
-        E('div', { style: { fontSize: '15px', fontWeight: '700', letterSpacing: '1px', marginBottom: '6px' } }, '脂肪額度'),
+        E('div', { style: { fontSize: '15px', fontWeight: '700', letterSpacing: '1px', marginBottom: '6px' } }, '脂肪區間'),
         ...rows,
         E('div', { style: { marginTop: '12px', fontSize: '14px', color: TK.ink70, lineHeight: '1.7' } },
-          '脂肪和碳水在搶同一塊額度：這裡多吃 1 g，碳水就少 2.25 g。上限調高調低都行，但不要把最低線吃穿——荷爾蒙與必需脂肪酸靠它。'));
+          '2026-12-22 起脂肪不再是自己設的上限，而是推導值：今日熱量上限 '
+          + `${n0(c.ceiling)} kcal 扣掉蛋白 ${n0(c.proteinKcal)} kcal、再扣掉碳水之後剩下的那塊。`
+          + '所以它也是一個區間——碳水吃得多，脂肪就剩得少，兩者在搶同一塊空間。'),
+        f.floor !== null && totals.fat < f.floor
+          ? E('div', { style: { marginTop: '8px', fontSize: '13px', color: TK.ink62, lineHeight: '1.7' } },
+              '低於最低線只是提醒，不是錯。但不要天天如此——荷爾蒙與必需脂肪酸靠它。')
+          : E('span', {}));
     }
 
     // ---------- 表格 ----------
@@ -367,10 +409,11 @@ export default {
             style: { padding: '12px 0 7px', borderBottom: `1px solid ${TK.line}` },
           }, E('span', { style: pill() }, m.label)),
           subTd(items.length ? n0(sub.kcal) : '—'),
-          subTd(items.length ? n1(sub.protein) : '—')));
+          subTd(items.length ? n1(sub.protein) : '—'),
+          subTd(items.length ? n1(sub.carb) : '—')));
         if (!items.length) {
           body.appendChild(E('tr', {},
-            E('td', { colSpan: '4', style: { fontSize: '13px', color: TK.ink62, padding: '9px 0', borderBottom: `1px solid ${TK.lineFaint}` } }, '尚未記錄')));
+            E('td', { colSpan: '5', style: { fontSize: '13px', color: TK.ink62, padding: '9px 0', borderBottom: `1px solid ${TK.lineFaint}` } }, '尚未記錄')));
         }
         items.forEach((item) => body.appendChild(itemRow(m.key, item)));
       });
@@ -378,14 +421,19 @@ export default {
         totalTd('合計', 'left', { fontWeight: '700' }),
         totalTd('', 'left'),
         totalTd(n0(totals.kcal), 'right', { fontWeight: '700', color: TK.accentInk, fontFamily: MONO }),
-        totalTd(n1(totals.protein), 'right', { fontWeight: '700', fontFamily: MONO })));
+        totalTd(n1(totals.protein), 'right', { fontWeight: '700', fontFamily: MONO }),
+        totalTd(n1(totals.carb), 'right', { fontWeight: '700', fontFamily: MONO })));
 
+      // 四欄變五欄（2026-12-22 加碳水）。食物名那欄讓出最多：它有 ellipsis 接得住，
+      // 其餘四欄是數字，窄到換行就讀不成一個數。
       return E('div', { style: card({ padding: '4px 14px 10px' }) },
         E('table', { dataset: { testid: 'food-table' }, style: { width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' } },
           E('colgroup', {},
-            E('col', { style: { width: '38%' } }), E('col', { style: { width: '24%' } }),
-            E('col', { style: { width: '19%' } }), E('col', { style: { width: '19%' } })),
-          E('thead', {}, E('tr', {}, th('食物'), th('份量', 'right'), th('熱量', 'right'), th('蛋白', 'right'))),
+            E('col', { style: { width: '32%' } }), E('col', { style: { width: '20%' } }),
+            E('col', { style: { width: '17%' } }), E('col', { style: { width: '15%' } }),
+            E('col', { style: { width: '16%' } })),
+          E('thead', {}, E('tr', {},
+            th('食物'), th('份量', 'right'), th('熱量', 'right'), th('蛋白', 'right'), th('碳水', 'right'))),
           body));
     }
 
@@ -441,7 +489,8 @@ export default {
         nameTd,
         td(cellWrap(amountText, 'right', { fontFamily: MONO, fontSize: '13px', color: TK.ink70 }), 'right'),
         td(cellWrap(n0(item.kcal), 'right', { fontFamily: MONO, color: TK.accentInk }), 'right'),
-        td(cellWrap(n1(item.protein), 'right', { fontFamily: MONO }), 'right'));
+        td(cellWrap(n1(item.protein), 'right', { fontFamily: MONO }), 'right'),
+        td(cellWrap(n1(item.carb), 'right', { fontFamily: MONO }), 'right'));
 
       // 解除保險是這一列自己的事：就地改樣式，不整屏重繪，否則手勢中途節點會被換掉。
       let startX = 0;
@@ -778,7 +827,7 @@ export default {
         const v = Math.max(0, Number(raw));
         if (!Number.isFinite(v)) { toast('有氧消耗要填數字', 'error'); return; }
         persist((d) => { d.cardioKcal = v; });
-        toast(`有氧 ${n0(v)} kcal 已存，今日上限加回去了`, 'ok');
+        toast(`有氧 ${n0(v)} kcal 已存，今日上限加回一半 ${n0(v * CARDIO_REFUND)}`, 'ok');
       };
 
       const input = E('input', {
@@ -823,7 +872,7 @@ export default {
           dataset: { testid: 'ceiling-explain' },
           style: { fontSize: '14px', color: ceil.cardio ? TK.ink : TK.ink62, marginTop: '6px', lineHeight: '1.6' },
         }, ceil.cardio
-          ? `今日熱量上限 ${n0(ceil.ceiling)} ＝ 基礎 ${n0(ceil.base)} ＋ 有氧 ${n0(ceil.cardio)}`
+          ? `今日熱量上限 ${n0(ceil.ceiling)} ＝ 基礎 ${n0(ceil.base)} ＋ 有氧 ${n0(ceil.cardio)} 的一半 ${n0(ceil.refund)}`
           : `今日熱量上限 ${n0(ceil.ceiling)}，沒有有氧可以加回`));
     }
 

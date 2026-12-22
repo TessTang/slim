@@ -1,7 +1,7 @@
 // AI 剪貼簿橋接：提示詞產生與 AI 回覆解析／驗證。
 // 純邏輯，不碰 DOM、不碰 store。照片永遠不進這裡，只走剪貼簿。
 import { MEALS, foodIdentityKey } from './schema.js';
-import { foodFromPortion } from './nutrition.js';
+import { foodFromPortion, macroTargets, bandSide } from './nutrition.js';
 
 const MEAL_KEYS = MEALS.map(m => m.key);
 
@@ -81,6 +81,17 @@ export function buildPhotoPrompt({ profile, day, totals, note, meal, date, hasPh
   const protGap = Math.max(0, Math.round((protTarget - protEaten) * 10) / 10);
   const userNote = String(note || '').trim();
 
+  // 碳水是區間（兩端都不正常），跟熱量上限、蛋白目標不一樣，所以講法也不能沿用
+  // 「還剩多少」——低於下界時「還剩」會讀成離上界還有空間，語意反了。
+  const macro = macroTargets(p, d);
+  const carbEaten = nz(t.carb);
+  const carbSide = bandSide(carbEaten, macro.carb.lo, macro.carb.hi);
+  const carbGapText = carbSide === 'over'
+    ? `已經超出上界 ${Math.round((carbEaten - macro.carb.hi) * 10) / 10} g`
+    : carbSide === 'under'
+      ? `還差 ${Math.round((macro.carb.lo - carbEaten) * 10) / 10} g 才到下界`
+      : `還有 ${Math.round((macro.carb.hi - carbEaten) * 10) / 10} g 到上界`;
+
   return [
     '只回一段 JSON，放在 ```json 程式碼框裡，框外一個字都不要寫。',
     '不要開場白（例如「幫您估算如下」）、不要說明、不要問我問題、不要先給文字版再給 JSON。',
@@ -114,9 +125,12 @@ export function buildPhotoPrompt({ profile, day, totals, note, meal, date, hasPh
     '食物的欄位直接放在最外層、沒有信封，就是錯的。食物一定要放在 `items` 陣列裡。',
     '',
     '## 我的情況（估算時用）',
-    '- 我在減脂，肌肉一公斤都不能掉，所以**蛋白質請抓準**；克數不確定時寧可把熱量估高，不要低估。',
+    '- 我在減脂，肌肉一公斤都不能掉，所以**蛋白質請抓準**；克數不確定時寧可把熱量估高，不要低估。' +
+      '碳水現在也有一個正常區間要抓準，不是越低越好，兩端都算不正常。',
     `- 今天熱量上限 ${ceiling} kcal，已吃 ${Math.round(eaten)}，還剩 ${Math.round(ceiling - eaten)}。`,
     `- 蛋白質目標 ${protTarget} g，已吃 ${num(protEaten)} g，還差 ${protGap} g。`,
+    `- 今天碳水正常區間 ${Math.round(macro.carb.lo)}~${Math.round(macro.carb.hi)} g，` +
+      `已吃 ${num(carbEaten)} g，${carbGapText}。`,
     '',
     hasPhotos ? '## 我的補充說明' : '## 我吃了什麼',
     hasPhotos

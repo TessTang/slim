@@ -101,10 +101,11 @@ const GOAL_FIELDS = [
   { key: 'proteinTargetG', label: '蛋白目標', unit: 'g', step: 1, min: 0, max: 400 },
   { key: 'kcalTargetBase', label: '熱量基礎上限', unit: 'kcal', step: 10, min: 0, max: 6000 },
   { key: 'kcalFloor', label: '最低攝取', unit: 'kcal', step: 10, min: 0, max: 4000, optional: true },
-  { key: 'fatTargetG', label: '脂肪上限', unit: 'g', step: 1, min: 0, max: 300 },
+  // 脂肪現在是推導值（碳水區間吃剩的那塊），唯一還能設的只有這條最低攝取線。
   { key: 'fatFloorG', label: '脂肪最低', unit: 'g', step: 1, min: 0, max: 300, optional: true },
-  { key: 'carbCapG', label: '碳水封頂', unit: 'g', step: 5, min: 0, max: 600 },
-  { key: 'carbFloorG', label: '碳水最低', unit: 'g', step: 5, min: 0, max: 600, optional: true },
+  // 碳水正常區間＝熱量上限的 carbPctLo%~carbPctHi%，兩端都算不正常。
+  { key: 'carbPctLo', label: '碳水下界 %', unit: '%', step: 1, min: 0, max: 100 },
+  { key: 'carbPctHi', label: '碳水上界 %', unit: '%', step: 1, min: 0, max: 100 },
   { key: 'waterTargetMl', label: '飲水目標', unit: 'ml', step: 100, min: 0, max: 8000 },
   { key: 'dayRolloverHour', label: '換日時間', unit: '點', step: 1, min: 0, max: 23 },
   { key: 'goalWeightKg', label: '目標體重', unit: 'kg', step: 0.1, min: 0, max: 200 },
