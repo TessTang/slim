@@ -349,3 +349,104 @@ export function waistToHeight(metric, profile) {
   if (!metric || !Number.isFinite(metric.waistCm) || !profile || !profile.heightCm) return null;
   return r2(metric.waistCm / profile.heightCm);
 }
+
+/* ───────────────── 期間彙總（給期間分析報告圖用） ─────────────────
+   這一段刻意全是純函式：不碰 DOM、不碰 store，吃的是 listDays／listMetrics
+   已經撈回來的陣列。期間報告圖與日後任何「這段期間怎麼樣」的畫面共用同一份算法，
+   不要再在畫面裡用 for 迴圈手算一次——手算兩次就會出現兩個不一樣的答案。 */
+
+// 一天算不算「有記錄」：以有沒有吃東西為準（count > 0）。
+// 沒吃東西的那天不可以進平均的分母，否則休假沒打卡就會被算成「那天只吃了 0 kcal」，
+// 平均攝取整個被拉低，而那正是她最常拿來對照的數字。
+export function periodSummary(profile, days, metrics) {
+  const list = (Array.isArray(days) ? days : []).slice()
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
+  const rows = [];
+  for (const day of list) {
+    const totals = dayTotals(day);
+    const ceiling = kcalCeiling(profile, day);
+    const macro = macroTargets(profile, day);
+    rows.push({ date: day.date, day, totals, ceiling, macro, logged: totals.count > 0 });
+  }
+
+  const eaten = rows.filter((r) => r.logged);
+  const n = eaten.length;
+  const sum = (pick) => eaten.reduce((a, r) => a + (Number(pick(r)) || 0), 0);
+  const avg = (pick) => (n ? r2(sum(pick) / n) : 0);
+
+  const protTarget = Number(profile && profile.proteinTargetG) || 0;
+  const sodiumDays = eaten.filter((r) => r.totals.sodium !== null);
+
+  const totalKcal = sum((r) => r.totals.kcal);
+  const totalCarb = sum((r) => r.totals.carb);
+
+  return {
+    days: rows,
+    dayCount: rows.length,
+    loggedDays: n,
+    avg: {
+      kcal: avg((r) => r.totals.kcal),
+      protein: avg((r) => r.totals.protein),
+      carb: avg((r) => r.totals.carb),
+      fat: avg((r) => r.totals.fat),
+      // 鈉只有部分食物填得出來，分母要用「真的有鈉資料的那幾天」，
+      // 不然沒填的那幾天會被當成 0 mg 把平均拉低。沒有任何一天有資料就回 null。
+      sodium: sodiumDays.length
+        ? r2(sodiumDays.reduce((a, r) => a + r.totals.sodium, 0) / sodiumDays.length)
+        : null,
+      waterMl: avg((r) => r.day.waterMl),
+      ceiling: avg((r) => r.ceiling.ceiling),
+    },
+    // 達標天數。分母一律是 loggedDays（沒吃的那天不算成功也不算失敗）。
+    hit: {
+      kcal: eaten.filter((r) => r.totals.kcal <= r.ceiling.ceiling).length,
+      protein: protTarget > 0 ? eaten.filter((r) => r.totals.protein >= protTarget).length : 0,
+      carbIn: eaten.filter((r) => bandSide(r.totals.carb, r.macro.carb.lo, r.macro.carb.hi) === 'in').length,
+      carbUnder: eaten.filter((r) => bandSide(r.totals.carb, r.macro.carb.lo, r.macro.carb.hi) === 'under').length,
+      carbOver: eaten.filter((r) => bandSide(r.totals.carb, r.macro.carb.lo, r.macro.carb.hi) === 'over').length,
+    },
+    // 整段期間的結構佔比：拿總碳水熱量除以總攝取熱量，不是「每天佔比再平均」——
+    // 後者會讓吃得少的那天與吃得多的那天同權重，那不是這段期間真正的結構。
+    carbSharePct: totalKcal > 0 ? r2(totalCarb * 4 / totalKcal * 100) : null,
+    cardio: {
+      days: rows.filter((r) => Number(r.day.cardioKcal) > 0).length,
+      kcal: r2(rows.reduce((a, r) => a + (Number(r.day.cardioKcal) || 0), 0)),
+    },
+    resistanceDays: rows.filter((r) => r.day.didResistance).length,
+    weight: weightTrend(metrics),
+  };
+}
+
+// 體重變化。跟 measuredTdee 用同一個取樣規則（家裡那台優先、沒有才用健身房那台），
+// 因為兩個數字會並排出現在同一張圖上，取樣不同會讓它們互相矛盾。
+export function weightTrend(metrics) {
+  const all = (Array.isArray(metrics) ? metrics : []).filter((m) => Number.isFinite(m.weightKg));
+  const home = all.filter((m) => m.source === 'home');
+  const picked = (home.length >= 2 ? home : all.filter((m) => m.source === 'gym'))
+    .slice()
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  if (picked.length < 2) return null;
+
+  const first = picked[0];
+  const last = picked[picked.length - 1];
+  const spanDays = diffDays(first.date, last.date);
+  if (spanDays <= 0) return null;
+
+  const deltaKg = r2(last.weightKg - first.weightKg);
+  const perWeekKg = r2(deltaKg * 7 / spanDays);
+  return {
+    source: picked[0].source,
+    from: first.date,
+    to: last.date,
+    fromKg: r2(first.weightKg),
+    toKg: r2(last.weightKg),
+    spanDays,
+    deltaKg,
+    perWeekKg,
+    // 教練看的是「佔體重的百分比」，健康區間是每週 0.5~1%。絕對公斤數在不同體重
+    // 下意義不同，所以兩個都給。
+    pctPerWeek: first.weightKg > 0 ? r2(perWeekKg / first.weightKg * 100) : null,
+    points: picked.map((m) => ({ date: m.date, value: r2(m.weightKg) })),
+  };
+}

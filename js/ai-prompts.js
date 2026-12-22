@@ -288,9 +288,87 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
     '用繁體中文、純文字或 Markdown 回我，分節寫，每一項結論後面附上你用到的數字。',
     '**這份報告不要回 JSON**（JSON 格式是我另一個「照片估熱量」功能在用的）。',
     '算不出來或資料不足的項目請直接寫「資料不足」，不要推測補洞。',
+    '',
+    '## 最後請附一段「圖片摘要」（格式固定，不要改）',
+    '',
+    '我會把這份報告整理成一張圖存檔，圖上只放得下四句話，所以請在**整份報告的最後**',
+    '照下面這個格式再寫一次最重要的四句——標題與破折號一個字都不要改，我的程式是照字面找它的：',
+    '',
+    '```',
+    SUMMARY_HEADING,
+    '- 觀察一：（40 字以內，這段期間最值得注意的一件事，要帶數字）',
+    '- 觀察二：（40 字以內）',
+    '- 觀察三：（40 字以內）',
+    '- 下週要改的一件事：（40 字以內，只給一件，要具體到數字或動作）',
+    '```',
+    '',
+    '這四句是從上面那十二項裡挑出來的結論，不是另外想的；挑不出三條觀察就寫幾條算幾條，不要湊數。',
   );
 
   return lines.join('\n');
+}
+
+// 圖片摘要那一段的標題。提示詞與解析器共用同一個字串常數——
+// 分開寫兩次的話，改了提示詞而忘了改解析器，圖上的分析區就會默默變成空的，
+// 而且不會有任何錯誤訊息（是「找不到就當沒有」的那種壞法）。
+export const SUMMARY_HEADING = '### 圖片摘要';
+
+// 從模型回的散文裡撈出那四句。撈不到就回 null——呼叫端要把「沒有摘要」畫成
+// 一行說明，而不是畫成空白的一塊。
+//
+// 刻意寫得寬鬆：標題前後多幾個井號、項目符號用星號、冒號打成半形、
+// 「觀察一」寫成「觀察 1.」，這些都還算數。真正要求的只有「標題找得到」
+// 以及「下面是幾行列點」。模型偶爾不照格式是常態，不是例外。
+export function parseReportHighlights(reportText) {
+  const src = String(reportText || '');
+  if (!src) return null;
+  const lines = src.split('\n');
+  let at = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].indexOf('圖片摘要') >= 0) { at = i; break; }
+  }
+  if (at < 0) return null;
+
+  const points = [];
+  let oneThing = '';
+  let blanks = 0;
+  for (let i = at + 1; i < lines.length; i += 1) {
+    const raw = lines[i].trim();
+    if (!raw || raw === '```') {
+      blanks += 1;
+      // 連著兩個空行就當這一段結束了。只有一個空行還算同一段（模型愛在列點間空行）。
+      if (blanks >= 2 && (points.length || oneThing)) break;
+      continue;
+    }
+    if (raw.charAt(0) === '#') break;
+    const item = stripBullet(raw);
+    if (!item) continue;
+    blanks = 0;
+    if (item.label.indexOf('下週') >= 0 || item.label.indexOf('下周') >= 0) {
+      if (!oneThing) oneThing = item.body;
+    } else if (points.length < 3) {
+      points.push(item.body);
+    }
+    if (points.length >= 3 && oneThing) break;
+  }
+
+  if (!points.length && !oneThing) return null;
+  return { points, oneThing };
+}
+
+// 「- 觀察一：吃得不夠」→ { label: '觀察一', body: '吃得不夠' }
+// 沒有標籤的純列點也收，body 就是整行。
+function stripBullet(raw) {
+  let s = raw;
+  const bullet = /^([-*＊·•]|\d+[.)、])\s*/;
+  if (!bullet.test(s)) return null;
+  s = s.replace(bullet, '').trim();
+  if (!s) return null;
+  const cut = s.search(/[：:]/);
+  if (cut > 0 && cut <= 14) {
+    return { label: s.slice(0, cut), body: s.slice(cut + 1).trim() || s };
+  }
+  return { label: '', body: s };
 }
 
 function metricRow(x) {

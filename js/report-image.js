@@ -10,31 +10,34 @@ import { TK, SANS } from './tokens.js';
 import { MEALS } from './schema.js';
 import { weekdayLabel, macroTargets, bandSide } from './nutrition.js';
 
-const W = 1080;
-const PAD = 40;
+// 這幾個常數與下面的繪圖原語都 export 出去：期間分析報告圖（js/period-image.js）
+// 是另一張圖、另一套版面，但它必須跟這張用同一支筆——同樣的圓角、同樣的截字規則、
+// 同樣的字型建構式。複製一份過去的話，兩張圖會慢慢長得不像同一個 app 畫的。
+export const W = 1080;
+export const PAD = 40;
 const GAP = 22;
 const COL_R = 390;
 const COL_L = W - PAD * 2 - COL_R - GAP;   // 588
 const X_L = PAD;
 const X_R = PAD + COL_L + GAP;
-const R_CARD = 26;     // App 的 20px 放大到 1080 寬約等於這個手感
-const R_SOFT = 18;
+export const R_CARD = 26;     // App 的 20px 放大到 1080 寬約等於這個手感
+export const R_SOFT = 18;
 const H_MIN = 1080;
 
-const n0 = (v) => Math.round(Number(v) || 0);
-const n1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
-const thou = (v) => n0(v).toLocaleString('en-US');
+export const n0 = (v) => Math.round(Number(v) || 0);
+export const n1 = (v) => Math.round((Number(v) || 0) * 10) / 10;
+export const thou = (v) => n0(v).toLocaleString('en-US');
 
-function F(weight, size) {
+export function F(weight, size) {
   return `${weight} ${size}px ${SANS}`;
 }
 
 // 等寬數字。源泉的數字十個都是同寬，所以只要開 tabular-nums 就對得整齊。
-function fontFeatures(ctx) {
+export function fontFeatures(ctx) {
   if ('fontVariantCaps' in ctx) ctx.fontKerning = 'normal';
 }
 
-function roundRect(ctx, x, y, w, h, r) {
+export function roundRect(ctx, x, y, w, h, r) {
   const rr = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
@@ -45,13 +48,13 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function card(ctx, x, y, w, h) {
+export function card(ctx, x, y, w, h) {
   ctx.fillStyle = TK.card;
   roundRect(ctx, x, y, w, h, R_CARD);
   ctx.fill();
 }
 
-function text(ctx, str, x, y, { font, color, align = 'left', baseline = 'alphabetic' }) {
+export function text(ctx, str, x, y, { font, color, align = 'left', baseline = 'alphabetic' }) {
   ctx.font = font;
   ctx.fillStyle = color;
   ctx.textAlign = align;
@@ -60,7 +63,7 @@ function text(ctx, str, x, y, { font, color, align = 'left', baseline = 'alphabe
 }
 
 // 名稱太長就截，不要讓它壓到右邊的數字。
-function clip(ctx, str, font, maxWidth) {
+export function clip(ctx, str, font, maxWidth) {
   ctx.font = font;
   if (ctx.measureText(str).width <= maxWidth) return str;
   let out = str;

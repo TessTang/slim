@@ -8,11 +8,13 @@
 // 三條 API 路旁邊那條人工貼的路照舊，一個字沒動，照片完全不經過程式。
 import { MEALS } from '../schema.js';
 import { el, clear, toast } from '../ui.js';
-import { dayTotals, addDays, measuredTdee, kcalCeiling } from '../nutrition.js';
+import { dayTotals, addDays, measuredTdee, kcalCeiling, periodSummary } from '../nutrition.js';
 import { renderDailyReport, ensureReportFont } from '../report-image.js';
+import { renderPeriodReport, ensurePeriodFont } from '../period-image.js';
 import {
   buildPhotoPrompt, buildReportPrompt, buildFoodLabelPrompt,
   parseAiReply, coerceEnvelope, validatePayload, payloadToDayItems,
+  parseReportHighlights,
   isFoodLabelReply, payloadToFoods, estimateFoodsPlan,
   foodLabelResponseSchema, mealEstimateResponseSchema,
   dataUrlToInline, inlineBudgetError, inlineBytes, classifyAiError, askWithRetry,
@@ -238,6 +240,12 @@ export default {
       // 期間分析報告回來的散文。不寫 store；會留在這台裝置的 localStorage（見 ai-job.js）。
       report: '',
       reportMeta: null,
+      // 報告整理成的那張圖。blob URL 要自己收（離開畫面、換報告、按清掉都要 revoke）。
+      reportUrl: '',
+      reportDrawing: false,
+      // 這張圖是用哪一次的報告畫的。報告換了新的，舊圖就不再算數——
+      // 不收掉的話，畫面上會是「新報告 ＋ 上一次的圖」，而兩者看的期間可能不同。
+      reportAt: 0,
       reply: '',
       // 這份 JSON 是問的時候哪一天／哪一餐的，匯入要照它走而不是照畫面現在停的日期。
       replyMeta: null,
@@ -458,6 +466,11 @@ export default {
       const rep = aiResult('report');
       st.report = rep ? rep.text : '';
       st.reportMeta = rep ? rep.meta : null;
+      const repAt = rep ? (rep.at || 0) : 0;
+      if (repAt !== st.reportAt) {
+        st.reportAt = repAt;
+        dropReportSheet();
+      }
 
       const rp = aiResult('reply');
       if (rp && rp.at !== st.replyAt) {
@@ -810,6 +823,11 @@ export default {
 
     const MAX_PHOTOS = 6;
 
+    function dropReportSheet() {
+      if (st.reportUrl) URL.revokeObjectURL(st.reportUrl);
+      st.reportUrl = '';
+    }
+
     function dropSheet() {
       if (st.sheetUrl) URL.revokeObjectURL(st.sheetUrl);
       st.sheetUrl = '';
@@ -884,6 +902,47 @@ export default {
         toast(`圖片畫不出來：${err && err.message ? err.message : err}`, 'alert');
       } finally {
         st.drawing = false;
+        render();
+      }
+    }
+
+    async function drawReportSheet() {
+      if (st.reportDrawing || !st.report) return;
+      const rm = st.reportMeta;
+      if (!rm || !rm.date || !rm.periodDays) {
+        toast('這份報告沒有記下它看的是哪幾天，重新問一次就能整理成圖。', 'alert');
+        return;
+      }
+      st.reportDrawing = true;
+      render();
+      try {
+        const to = rm.date;
+        const from = addDays(to, -(rm.periodDays - 1));
+        const [days, metrics] = await Promise.all([
+          ctx.store.listDays(from, to),
+          ctx.store.listMetrics(from, to),
+        ]);
+        const data = {
+          from, to, profile: ctx.profile, days, metrics,
+          summary: periodSummary(ctx.profile, days, metrics),
+          tdee: measuredTdee(days, metrics, Math.min(rm.periodDays, 14)),
+          highlights: parseReportHighlights(st.report),
+          todayDate: ctx.date,
+          generatedAt: new Date(),
+        };
+        await ensurePeriodFont(data);
+        const canvas = renderPeriodReport(data);
+        const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+        if (!blob) throw new Error('圖片產生失敗');
+        dropReportSheet();
+        st.reportUrl = URL.createObjectURL(blob);
+        toast(data.highlights
+          ? '圖好了，按下面的下載存檔。'
+          : '圖好了，但這份報告沒有附摘要，分析那一塊是空的。', 'info');
+      } catch (err) {
+        toast(`圖片畫不出來：${err && err.message ? err.message : err}`, 'alert');
+      } finally {
+        st.reportDrawing = false;
         render();
       }
     }
@@ -1120,9 +1179,33 @@ export default {
         }, '複製報告全文'),
         el('button', {
           class: 'ai-btn', id: 'ai-report-clear', type: 'button',
-          onclick: () => { setAiResult('report', null, { persist: true }); },
+          onclick: () => {
+            dropReportSheet();
+            setAiResult('report', null, { persist: true });
+          },
         }, '清掉'),
       ));
+
+      // 整理成圖：圖上的每一個數字都是這支程式自己算的（periodSummary），
+      // 只有最後那塊「重點分析」來自報告裡的摘要段。所以沒有摘要時圖還是畫得出來。
+      pad.appendChild(el('div', { class: 'ai-mt14' },
+        el('button', {
+          class: 'ai-btn-s', id: 'ai-report-img', type: 'button',
+          disabled: st.reportDrawing, onclick: drawReportSheet,
+        }, st.reportDrawing ? '正在畫…' : '整理成圖片')));
+
+      if (st.reportUrl) {
+        pad.appendChild(el('img', {
+          class: 'ai-sheet', id: 'ai-report-out', src: st.reportUrl, alt: '期間分析報告圖',
+        }));
+        pad.appendChild(el('a', {
+          class: 'ai-dl', id: 'ai-report-dl', href: st.reportUrl,
+          download: `slim-period-${addDays(rm.date, -(rm.periodDays - 1))}_${rm.date}.png`,
+        }, '下載這張圖'));
+        pad.appendChild(el('div', { class: 'ai-cap' },
+          '手機要存到相簿：長按上面那張圖 → 儲存圖片。' +
+          '圖上的數字是這台裝置自己算的，只有「重點分析」那一塊來自 AI。'));
+      }
     }
 
     // 打不通的時候要看得到錯在哪，而且被指回「改用貼的」那條路。
@@ -1518,6 +1601,7 @@ export default {
       st.photos = [];
       dropLabelPhotos();
       dropSheet();
+      dropReportSheet();
       clear(root);
     };
   },
