@@ -78,6 +78,7 @@ import {
   openPanel, fallbackHelp, authErrorText, copyToClipboard, download, backupName,
 } from './js/panel.js';
 import { canUse, refreshAccess } from './js/access.js';
+import { createSlot } from './js/slot.js';
 import { signOutSafely, openDelete, cancelDeletion, deletionErrorText, consentList, embeddedIn } from './js/account.js';
 import { needsConsent, consentPatch } from './js/consent.js';
 import { needsOnboard, openOnboard } from './js/onboard.js';
@@ -234,13 +235,12 @@ function placeholder(screen, reason) {
     reason ? el('p', { class: 'mono', style: { marginTop: '10px', fontSize: '12px' } }, reason) : null);
 }
 
+const slot = createSlot(screenHost);
+
 async function mountScreen() {
   const screen = screenOf(app.screenId);
-  if (typeof app.unmount === 'function') {
-    try { app.unmount(); } catch (err) { console.warn('unmount 失敗', err); }
-  }
-  app.unmount = null;
-  clear(screenHost);
+  const here = slot.open();
+  const { box } = here;
 
   let mod = null;
   let reason = '';
@@ -250,9 +250,11 @@ async function mountScreen() {
     reason = String((err && err.message) || err).slice(0, 160);
   }
 
+  if (!here.live()) return;   // 載入的時候又切走了
+
   const view = mod && (mod.default || mod);
   if (!view || typeof view.mount !== 'function') {
-    screenHost.appendChild(placeholder(screen, reason));
+    box.appendChild(placeholder(screen, reason));
     return;
   }
 
@@ -268,13 +270,12 @@ async function mountScreen() {
   };
 
   try {
-    const result = await view.mount(screenHost, ctx);
-    if (typeof result === 'function') app.unmount = result;
-    else if (result && typeof result.unmount === 'function') app.unmount = result.unmount;
+    const result = await view.mount(box, ctx);
+    here.onLeave(result && typeof result.unmount === 'function' ? result.unmount : result);
   } catch (err) {
     console.error('畫面載入失敗', err);
-    clear(screenHost);
-    screenHost.appendChild(el('div', { class: 'placeholder', dataset: { testid: 'screen-failed' } },
+    clear(box);
+    box.appendChild(el('div', { class: 'placeholder', dataset: { testid: 'screen-failed' } },
       el('strong', null, `${screen.label}：資料讀不出來`),
       el('p', null, String((err && err.message) || err)),
       el('button', { type: 'button', class: 'btn', onclick: () => mountScreen() }, '再試一次')));
