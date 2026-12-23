@@ -407,7 +407,8 @@ export async function createFirestoreStore(handle) {
         F.waitForPendingWrites(db).then(() => true, () => true),
         new Promise((resolve) => { setTimeout(() => resolve(false), ms); }),
       ]),
-      begin: () => F.setDoc(deletionRef(), { startedAt: F.serverTimestamp() }),
+      // 合併寫入：別的裝置可能已經記下「開始刪了」，不能把它蓋掉。
+      begin: () => F.setDoc(deletionRef(), { startedAt: F.serverTimestamp() }, { merge: true }),
       // 真的要動手刪資料之前改成這個，所有裝置就都知道不能反悔了。
       seal: () => F.setDoc(deletionRef(), { startedAt: F.serverTimestamp(), wiping: true }),
       unmark: () => F.deleteDoc(deletionRef()),

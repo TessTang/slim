@@ -40,7 +40,8 @@ service cloud.firestore {
       allow create, update: if signedIn() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['startedAt', 'wiping'])
         && request.resource.data.startedAt is timestamp
-        && request.resource.data.get('wiping', true) == true;
+        && request.resource.data.get('wiping', true) == true
+        && (resource == null || !('wiping' in resource.data) || 'wiping' in request.resource.data);
     }
   }
 }`;
