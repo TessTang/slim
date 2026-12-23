@@ -79,11 +79,13 @@ const within = (promise, ms) => new Promise((resolve, reject) => {
 });
 
 // 一步一步刪。resume＝之前刪到一半，直接從刪資料開始。reauth＝先重新登入（要在使用者按下按鈕的當下）。
-// 失敗就往外拋，err.started 說明資料是不是已經開始刪了。
+// 失敗就往外拋。err.started＝已經按下去了，不能當作沒這回事；err.wiping＝這次真的動手刪資料了。
 export async function runDeletion({ store, storage = globalThis.localStorage, resume, reauth, onStep = () => {}, waitMs = LIMIT_MS }) {
   const a = store.account;
   const key = deletingKey(store.user.uid);
   let started = !!resume;
+  let wiping = false;
+  const stage = storage.getItem(key);
   try {
     if (!resume || reauth) {
       onStep('請在跳出的視窗重新登入');
@@ -95,22 +97,29 @@ export async function runDeletion({ store, storage = globalThis.localStorage, re
         onStep('等紀錄同步');
         if (!(await a.flushed(waitMs))) throw fault('not-synced', '還有紀錄沒有同步，所以還沒有刪除任何東西。請連上網路再試一次。');
       }
+    }
+    // 上次標記沒有送到的話要重送；雲端沒有記下來之前一筆都不刪，也都還能反悔。
+    if (!resume || stage === 'asked') {
       storage.setItem(key, 'asked');
       try { await within(a.begin(), waitMs); } catch (err) {
         // 確定被拒絕才算沒開始；等不到回應時雲端可能已經記下了，要當成開始了。
-        if (err.code === 'permission-denied') { storage.removeItem(key); throw err; }
+        if (err.code === 'permission-denied') { storage.removeItem(key); started = false; throw err; }
         started = true;
         throw err;
       }
       started = true;
     }
+    // 先讓雲端記下「開始刪了」，別的裝置才知道不能反悔。
+    if (stage !== 'wiping') await within(a.seal(), waitMs);
     storage.setItem(key, 'wiping');   // 從這裡開始就不能反悔了
+    wiping = true;
     onStep('刪除紀錄');
     await within(a.wipe(), waitMs * 4);
     onStep('刪除登入帳號');
     await within(a.removeUser(), waitMs);
   } catch (err) {
     err.started = started;
+    err.wiping = wiping;
     throw err;
   }
   onStep('清除這台裝置');
@@ -119,11 +128,16 @@ export async function runDeletion({ store, storage = globalThis.localStorage, re
   forgetDevice(store.user.uid, storage);
 }
 
-// 按過刪除但一筆都還沒刪（多半是斷線）：可以反悔。斷線時取消的動作會排在標記後面，連上網路一起送。
+// 按過刪除但一筆都還沒刪：可以反悔。別的裝置可能已經接著刪了，所以一定要先問過雲端。
 export async function cancelDeletion({ store, storage = globalThis.localStorage, waitMs = 5000 }) {
-  if (storage.getItem(deletingKey(store.user.uid)) !== 'asked') throw fault('timeout', '已經開始刪除了，不能取消。請重新整理頁面。');
-  try { await within(store.account.unmark(), waitMs); } catch (err) { if (err.code !== 'timeout') throw err; }
-  storage.removeItem(deletingKey(store.user.uid));
+  const key = deletingKey(store.user.uid);
+  const late = () => fault('timeout', '已經開始刪除了，不能取消。請重新整理頁面。');
+  if (storage.getItem(key) === 'wiping') throw late();
+  let got;
+  try { got = await within(store.checkMembership(), waitMs); } catch (err) { throw fault('timeout', '連不上資料庫，還不能取消。連上網路後再按一次。'); }
+  if (got.wiping) { storage.setItem(key, 'wiping'); throw late(); }
+  await within(store.account.unmark(), waitMs);
+  storage.removeItem(key);
 }
 
 export function deletionErrorText(err) {
@@ -139,6 +153,7 @@ export function deletionErrorText(err) {
 export function openDelete({ store, resume = false, storage, onDone = () => location.reload() }) {
   let running = false;
   let ran = false;
+  let wiped = false;      // 資料開始刪了，備份就不完整了
   let started = resume;
   let done = false;
   let reauth = resume;    // 隔了一段時間才接著刪，要再確認一次是本人
@@ -174,7 +189,7 @@ export function openDelete({ store, resume = false, storage, onDone = () => loca
     body: [body],
     canClose: () => !running,
     // 已經開始刪就不能回去繼續用，重新整理後會停在「繼續刪除」。
-    onClose: () => { if ((ran && started) || done) onDone(); },
+    onClose: () => { if ((ran && (started || resume)) || done) onDone(); },
   });
 
   async function run() {
@@ -190,11 +205,12 @@ export function openDelete({ store, resume = false, storage, onDone = () => loca
         el('div', { class: 'gate-more' }, el('button', { type: 'button', class: 'btn-solid', onclick: () => box.close() }, '完成')));
     } catch (err) {
       started = !!err.started;
+      wiped = wiped || !!err.wiping;
       // 開始刪之後，下一次按的當下就先重新登入，免得視窗被瀏覽器擋掉。
       reauth = started && String(err.code || '').startsWith('auth/');
       say(deletionErrorText(err), true);
       if (started) go.textContent = '繼續刪除';
-      go.disabled = false; backup.disabled = started; tick.disabled = started;
+      go.disabled = false; backup.disabled = wiped; tick.disabled = wiped;
     }
     running = false;
   }

@@ -380,7 +380,7 @@ export async function createFirestoreStore(handle) {
       ]);
       // 管理者不必寫在名單裡，免得把自己鎖在外面。
       const admin = myEmail === ADMIN_EMAIL;
-      return { member: admin || member.exists(), admin, deleting: gone.exists() };
+      return { member: admin || member.exists(), admin, deleting: gone.exists(), wiping: gone.exists() && gone.data().wiping === true };
     },
 
     // 成員名單，只有管理者用得到。名單是「誰能進來」，所以每一步都等伺服器回覆才算數。
@@ -408,6 +408,8 @@ export async function createFirestoreStore(handle) {
         new Promise((resolve) => { setTimeout(() => resolve(false), ms); }),
       ]),
       begin: () => F.setDoc(deletionRef(), { startedAt: F.serverTimestamp() }),
+      // 真的要動手刪資料之前改成這個，所有裝置就都知道不能反悔了。
+      seal: () => F.setDoc(deletionRef(), { startedAt: F.serverTimestamp(), wiping: true }),
       unmark: () => F.deleteDoc(deletionRef()),
       // 「刪除中」的標記最後才刪，中途斷掉下次才接得下去。
       async wipe() {

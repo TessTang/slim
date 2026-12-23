@@ -93,8 +93,9 @@ service cloud.firestore {
     }
     match /users/{uid}/meta/deletion {
       allow create, update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['startedAt'])
-        && request.resource.data.startedAt is timestamp;
+        && request.resource.data.keys().hasOnly(['startedAt', 'wiping'])
+        && request.resource.data.startedAt is timestamp
+        && request.resource.data.get('wiping', true) == true;
     }
   }
 }

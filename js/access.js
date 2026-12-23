@@ -29,14 +29,20 @@ export async function refreshAccess(store, storageArg, waitMs = ASK_WAIT_MS) {
     try { if (value) storage.setItem(key, value); else storage.removeItem(key); } catch (err) { /* 無痕模式 */ }
   };
   // 帳號刪到一半：這台裝置記得，或雲端說有，任一個成立就要接著刪。
+  let stage = null;
   try {
-    const stage = storage.getItem(deletingKey(store.user.uid));
+    stage = storage.getItem(deletingKey(store.user.uid));
     store.deleting = !!stage;
     store.deleteUndo = stage === 'asked';   // 按過刪除，但一筆都還沒刪
   } catch (err) { /* 無痕模式 */ }
   try {
     const got = await withLimit(store.checkMembership(), waitMs);
     store.deleting = store.deleting || !!got.deleting;
+    // 開始刪了沒有，以雲端記的為準：可能是別的裝置接著刪的。
+    if (got.wiping) {
+      store.deleteUndo = false;
+      if (stage) try { storage.setItem(deletingKey(store.user.uid), 'wiping'); } catch (err) { /* 無痕模式 */ }
+    } else if (got.deleting && !stage) store.deleteUndo = true;
     store.access = got.member ? 'member' : 'out';
     store.admin = !!(got.member && got.admin);
     mark(got.member ? (got.admin ? 'admin' : 'member') : null);
