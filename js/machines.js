@@ -11,6 +11,8 @@ export const LEGACY_MACHINES = [
   { id: 'home', name: SOURCES.home, brand: '', type: 'home' },
 ];
 
+export const MAX_MACHINES = 6;
+
 // 移除的機器留在清單裡、標 removed：舊紀錄還要叫得出名字。
 const saved = (profile) => (profile && Array.isArray(profile.machines) ? profile.machines.filter((m) => m && m.id) : []);
 

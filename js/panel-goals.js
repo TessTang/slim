@@ -8,7 +8,8 @@ import { el, clear, toast } from './ui.js';
 import { refButton } from './reflight.js';
 import { openOnboard } from './onboard.js';
 import { macroTargets, addDays } from './nutrition.js';
-import { bodyFrom } from './machines.js';
+import { bodyFrom, MAX_MACHINES } from './machines.js';
+import { MAX_CUSTOM } from './girths.js';
 import { saveProfile } from './snapshot.js';
 import {
   GOALS, ACTIVITY, PACE, CONDITIONS, PROTEIN_PER_KG, recommend, checkTargets, missingAnswers, cutBlock, ageOf,
@@ -77,19 +78,40 @@ export function newProblems(before, after, body, today) {
   return { errors: fresh(now.faults, was.faults), doctor: fresh(now.asks, was.asks), warns: now.warns };
 }
 
+// 機器和自訂部位的清單依代號合併。現在在用的都留著，已經移除的維持移除；
+// 備份多出來的放得下、名字也沒有重複才加回來，不然只留名字，舊紀錄才叫得出來。
+function mergeNamed(out, current, key, max) {
+  const now = (Array.isArray(current && current[key]) ? current[key] : []).filter((x) => x && x.id);
+  if (!Array.isArray(out[key])) { if (now.length) delete out[key]; return; }
+  const file = out[key].filter((x) => x && x.id);
+  const names = new Set();
+  const using = (x) => { names.add(x.name); return x; };
+  const kept = now.map((x) => {
+    if (x.removed) return x;
+    const old = file.find((y) => y.id === x.id);
+    const next = old ? { ...old, removed: undefined } : x;
+    delete next.removed;
+    const taken = names.has(next.name) || now.some((y) => y.id !== x.id && !y.removed && y.name === next.name);
+    return using(taken ? x : next);
+  });
+  let count = kept.filter((x) => !x.removed).length;
+  const added = file.filter((x) => !now.some((y) => y.id === x.id)).map((x) => {
+    if (x.removed) return x;
+    if (count >= max || names.has(x.name)) return { ...x, removed: true };
+    count += 1;
+    return using(x);
+  });
+  out[key] = kept.concat(added);
+}
+
 // 匯入與上傳用：把有問題的目標欄位拿掉，其他照寫。跟現在存的一樣的數字不拿掉。
 export function screenImport(incoming, current, metrics, today) {
   if (!incoming) return { profile: incoming, dropped: [] };
   const out = { ...incoming };
   const dropped = [];
   for (const k of CONSENT_KEYS) delete out[k];   // 同意是這個帳號自己按的，不從檔案帶進來
-  // 機器和自訂部位的清單依代號合併：舊備份裡沒有的那幾台，名稱留著，紀錄才叫得出名字。
-  for (const k of ['machines', 'customGirths']) {
-    if (!(k in out)) continue;
-    const now = Array.isArray(current && current[k]) ? current[k] : [];
-    if (!Array.isArray(out[k])) { if (now.length) delete out[k]; continue; }
-    out[k] = out[k].concat(now.filter((x) => x && !out[k].some((y) => y && y.id === x.id)));
-  }
+  if ('machines' in out) mergeNamed(out, current, 'machines', MAX_MACHINES);
+  if ('customGirths' in out) mergeNamed(out, current, 'customGirths', MAX_CUSTOM);
   // 一次只拿掉一欄再重新檢查：熱量 300 會讓蛋白質看起來也超標，但蛋白質本身沒有錯。
   for (;;) {
     const merged = { ...current, ...out };

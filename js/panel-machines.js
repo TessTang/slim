@@ -4,9 +4,8 @@
 
 import { el, clear, toast } from './ui.js';
 import { newId } from './schema.js';
-import { machinesOf, primaryOf, trendOf } from './machines.js';
+import { MAX_MACHINES, machinesOf, primaryOf, trendOf } from './machines.js';
 
-export const MAX_MACHINES = 6;
 const TYPES = [
   { id: 'pro', label: '專業機台', sub: '有肌肉量等細項' },
   { id: 'home', label: '家用體重計', sub: '體重和體脂' },
