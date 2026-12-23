@@ -369,7 +369,7 @@ export async function createFirestoreStore(handle) {
   const store = {
     mode: 'firestore',
     configured: true,
-    user: { uid: user.uid, email: user.email || '', displayName: user.displayName || '' },
+    user: { uid: user.uid, email: user.email || '', displayName: user.displayName || '', photoURL: user.photoURL || '' },
 
     // 問這個帳號在不在名單。失敗直接往上拋，由 access.js 分辨「不在名單」與「問不到」。
     // 一定要問伺服器：離線快取可能是舊的，拿它說「你沒被邀請」會冤枉人。

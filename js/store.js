@@ -294,6 +294,7 @@ export async function createStore(options = {}) {
       uid: handle.user.uid,
       email: handle.user.email || '',
       displayName: handle.user.displayName || '',
+      photoURL: handle.user.photoURL || '',
     }
     : null;
 

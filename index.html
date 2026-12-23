@@ -82,6 +82,7 @@ import { createSlot } from './js/slot.js';
 import { signOutSafely, openDelete, cancelDeletion, deletionErrorText, consentList, embeddedIn } from './js/account.js';
 import { needsConsent, consentPatch } from './js/consent.js';
 import { needsOnboard, openOnboard } from './js/onboard.js';
+import { openBadge, badgeName } from './js/badge.js';
 import { bodyFrom } from './js/machines.js';
 
 const SCREENS = [
@@ -533,6 +534,8 @@ window.addEventListener('hashchange', () => {
   })();
   if (app.date > today()) app.date = today();
   app.screenId = readHash();
+  // 帳號確認好了：先亮出識別證 3 秒。畫面同時在底下準備，不多等。
+  if (uid) openBadge({ name: badgeName(app.profile, app.store.user), photoUrl: app.store.user.photoURL });
   document.getElementById('app').hidden = false;
   renderChrome();
   renderBanner();

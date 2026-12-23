@@ -17,6 +17,7 @@ import { mountDisplay } from './panel-display.js';
 import { mountMachines } from './panel-machines.js';
 import { mountGirths } from './panel-girths.js';
 import { mountBar } from './panel-bar.js';
+import { openBadge, badgeName, cleanNickname, NAME_MAX } from './badge.js';
 import { usedParts, girthOf } from './girths.js';
 import { periodDates, migrated, periodsOf, flaggedRuns, mergeRuns } from './period.js';
 import {
@@ -579,6 +580,41 @@ export function openPanel(ctx) {
     btn.disabled = false;
   }
 
+  // ---- 你的名字（進入時那張識別證上寫的）----
+  let nick = null;   // null＝沒在改
+  const nickNow = () => profile.nickname || '';
+  async function saveNick() {
+    try {
+      profile = await store.strict.setProfile({ nickname: cleanNickname(nick) });
+      if (typeof ctx.onProfileSaved === 'function') ctx.onProfileSaved(profile);
+      nick = null;
+      render();
+      bar.saved();
+      return true;
+    } catch (err) {
+      bar.fail(err);
+      return false;
+    }
+  }
+  function nameSection() {
+    if (!store.user || profileUnread) return null;
+    bar.edit('name', { changed: () => nick !== null && (cleanNickname(nick) || '') !== nickNow(), save: saveNick, cancel: () => { nick = null; render(); }, ids: ['name-cancel', 'name-save'] });
+    return sec('你的名字', '進入 App 時，識別證上會寫這個名字。不填就用 Google 帳號的名字。',
+      el('div', { class: 'panel-field' },
+        el('label', { for: 'panel-nickname' }, '名字'),
+        el('span', { class: 'panel-input' }, el('input', {
+          id: 'panel-nickname', type: 'text', class: 'sunk-input is-text', maxlength: String(NAME_MAX), value: nick === null ? nickNow() : nick,
+          placeholder: badgeName(null, store.user), dataset: { testid: 'name-input' },
+          oninput: (ev) => { nick = ev.target.value; bar.refresh(); },
+        }))),
+      el('p', { class: 'panel-note is-mute' }, `最多 ${NAME_MAX} 個字。只存在你自己的帳號。`),
+      el('div', { class: 'panel-btns' },
+        el('button', {
+          type: 'button', class: 'btn', dataset: { testid: 'name-preview' },
+          onclick: () => openBadge({ name: badgeName({ nickname: cleanNickname(nick === null ? nickNow() : nick) }, store.user), photoUrl: store.user.photoURL, hold: true }),
+        }, '看我的識別證')));
+  }
+
   // ---- 成員名單（只有管理者看得到）----
   let members = null;      // null＝還沒讀到
   let membersError = '';
@@ -720,7 +756,7 @@ export function openPanel(ctx) {
   function render() {
     const keep = body.scrollTop;
     clear(account);
-    for (const x of [modeSection(), membersSection(), uploadSection(), backupSection(), deleteSection()]) if (x) account.appendChild(x);
+    for (const x of [nameSection(), modeSection(), membersSection(), uploadSection(), backupSection(), deleteSection()]) if (x) account.appendChild(x);
     body.scrollTop = keep;
   }
 

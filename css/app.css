@@ -976,3 +976,13 @@ table.data.ref.is-grid th, table.data.ref.is-grid td { padding-left: 5px; paddin
   box-shadow: inset 0 3px 6px rgba(31, 45, 61, .16); padding: 8px 10px; font-family: inherit; font-size: var(--fs-body); color: var(--ink);
 }
 .panel-confirm .period-date input { background: var(--card); }
+
+/* 進入時的掛繩識別證 */
+.badge-root { position: fixed; inset: 0; z-index: 90; background: var(--paper); transition: opacity .25s ease; overflow: hidden; }
+.badge-root.is-out { opacity: 0; pointer-events: none; }
+.badge-root canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.badge-hi {
+  position: absolute; left: 0; right: 0; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); margin: 0;
+  text-align: center; font-size: var(--fs-body); color: var(--ink-70); pointer-events: none;
+}
+.badge-close { position: absolute; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: auto; min-height: var(--tap-min); padding: 0 28px; }
