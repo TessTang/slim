@@ -704,7 +704,7 @@ export default {
             type: 'button', 'aria-pressed': String(selected),
             dataset: { girth: gg.key },
             onclick: () => { state.girth = gg.key; setViewPref('trend.girth', gg.key); render(); },
-            style: chipStyle(selected),
+            style: { ...chipStyle(selected), minHeight: '44px' },
           }, gg.label);
         }));
     }

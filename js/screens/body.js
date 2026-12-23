@@ -268,6 +268,7 @@ export default {
               style: pill({
                 background: selected ? TK.ink : TK.onBoard,
                 color: selected ? TK.paper : TK.ink,
+                overflowWrap: 'anywhere',
               }),
             }, nameOf(id)),
             E('span', {
@@ -373,7 +374,7 @@ export default {
             value: state.draft[f.key] || '',
             disabled: state.draftLoading,   // 讀取中打的字會被讀回來的蓋掉
             oninput: (e) => { state.draft[f.key] = e.target.value; },
-            style: sunkInput({ width: '104px', fontFamily: MONO, fontSize: '15px', textAlign: 'right', padding: '8px 10px' }),
+            style: sunkInput({ minHeight: '44px', width: '104px', fontFamily: MONO, fontSize: '15px', textAlign: 'right', padding: '8px 10px' }),
           }),
           E('span', { style: { fontSize: '13px', color: TK.ink62, width: '34px' } }, f.unit)));
     }
@@ -382,7 +383,7 @@ export default {
       const sel = E('select', {
         id: 'sb-f-src',
         onchange: (e) => { state.formSource = e.target.value; loadDraft(); },
-        style: sunkInput({ fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
+        style: sunkInput({ minHeight: '44px', minWidth: '0', maxWidth: '100%', fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
       },
         ...machinesOf(ctx.profile).map((m) => E('option', { value: m.id }, m.name)));
       sel.value = state.formSource;
@@ -396,7 +397,7 @@ export default {
           padding: '8px 0', borderBottom: `1px solid ${TK.lineFaint}`,
         },
       },
-        E('label', { for: labelFor, style: { fontSize: '14px' } }, labelText),
+        E('label', { for: labelFor, style: { fontSize: '14px', flex: 'none' } }, labelText),
         controlEl);
     }
 
@@ -431,7 +432,7 @@ export default {
         formRow('sb-f-date', '日期', E('input', {
           id: 'sb-f-date', type: 'date', max: ctx.date, value: state.formDate,
           onchange: (e) => pickDate(e.target.value),
-          style: sunkInput({ fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
+          style: sunkInput({ minHeight: '44px', fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
         })),
         fieldsHost);
     }
@@ -451,7 +452,7 @@ export default {
           value: state.draft.note || '',
           disabled: state.draftLoading,
           oninput: (e) => { state.draft.note = e.target.value; },
-          style: sunkInput({ flex: '1', minWidth: '0', fontFamily: SANS, fontSize: '15px', padding: '8px 10px' }),
+          style: sunkInput({ minHeight: '44px', flex: '1', minWidth: '0', fontFamily: SANS, fontSize: '15px', padding: '8px 10px' }),
         })),
         E('p', { style: { fontSize: '13px', lineHeight: '1.7', color: TK.ink70, margin: '10px 0 0' } },
           '留白的欄位不會寫入（存成 null），不會變成 0。日期可以往前選，補記過去的量測。盡量固定同一台機器和時段，早上空腹、上完廁所再量。'),
