@@ -271,25 +271,6 @@ export function openPanel(ctx) {
   const line = (k, v) => el('div', { class: 'panel-line' },
     el('span', null, k), el('span', { class: 'mono' }, v));
 
-  // 她要的那一串就在這裡。沒有它寫不出 Firestore 安全規則，而面板以前完全沒顯示。
-  function uidBlock(uid) {
-    return el('div', { class: 'panel-confirm' },
-      el('strong', null, '你的 uid'),
-      el('p', {
-        class: 'mono panel-uid', dataset: { testid: 'panel-uid' },
-      }, uid),
-      el('p', { class: 'panel-note' },
-        '這是你在資料庫裡的資料夾名稱。站長第一次設定管理者時會用到。'),
-      el('div', { class: 'panel-btns' },
-        el('button', {
-          type: 'button', class: 'btn', dataset: { testid: 'panel-copy-uid' },
-          onclick: async () => {
-            const ok = await copyToClipboard(uid);
-            toast(ok ? 'uid 已複製' : '複製不了，請直接選取上面那一串', ok ? 'info' : 'alert');
-          },
-        }, '複製 uid')));
-  }
-
   function modeSection() {
     const configured = store.configured === true;
     const user = store.user || null;
@@ -340,7 +321,6 @@ export function openPanel(ctx) {
             try { if (!(await signOutSafely(store))) return; toast('已登出', 'info'); close(); ctx.onAuthChanged && ctx.onAuthChanged(); } catch (err) { toast(`登出失敗：${err.message || err}`, 'alert'); }
           },
         }, '登出')),
-      user ? uidBlock(user.uid) : null,
       fallbackHelp(store.fallbackReason, { admin: store.admin }),
       !configured
         ? el('p', { class: 'panel-note is-mute' }, '還沒放設定檔，所以沒有帳號可以登入，登入與登出都停用。')

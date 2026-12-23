@@ -11,6 +11,9 @@
 
 // 貼進 Firebase 主控台的規則全文，唯一來源。面板的「複製規則」用這一份，README 第 3 節照抄（測試會比對）。
 // 用模擬器測過六種身分對自己與別人的資料的讀寫刪；改了要重測。
+// 管理者只有這一個帳號。規則裡也寫同一個，改的時候兩邊一起改（測試會比對）。
+export const ADMIN_EMAIL = 'z8937200@gmail.com';
+
 export const FIRESTORE_RULES = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -19,13 +22,10 @@ service cloud.firestore {
     }
     function myEmail() { return request.auth.token.email.lower(); }
     function isAdmin() {
-      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+      return signedIn() && myEmail() == 'z8937200@gmail.com';
     }
     function invited() {
-      return signedIn() && exists(/databases/$(database)/documents/allowlist/$(myEmail()));
-    }
-    match /admins/{uid} {
-      allow get: if signedIn() && request.auth.uid == uid;
+      return isAdmin() || (signedIn() && exists(/databases/$(database)/documents/allowlist/$(myEmail())));
     }
     match /allowlist/{email} {
       allow get: if signedIn() && (email == myEmail() || isAdmin());

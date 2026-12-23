@@ -611,20 +611,6 @@ main button:active:not(:disabled):not(.item-del):not(.stepper-btn) {
 
 /* uid 是這個面板上最重要的一串字（沒有它寫不出 Firestore 安全規則），
    所以它自己一格、可整串選取、字比內文大一號。 */
-.panel-uid {
-  margin-top: 8px;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: var(--r-btn);
-  background: var(--card-sunk);
-  box-shadow: inset 0 3px 6px rgba(31, 45, 61, 0.14);
-  font-size: 15px;
-  line-height: 1.5;
-  letter-spacing: 0.5px;
-  word-break: break-all;
-  user-select: all;
-}
-
 /* ---- 同步層沒接上的說明區（面板與頂部橫幅共用 .fb-help）---- */
 
 .fb-help { margin-top: 12px; border-left: 2px solid var(--accent); padding-left: 12px; }

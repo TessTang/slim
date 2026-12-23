@@ -61,14 +61,10 @@ cp firebase-config.example.js firebase-config.js
 
 任何 Google 帳號都能登入，但只有名單裡的人能使用，而且每個人只碰得到自己的資料。
 
-**順序不能反，反了會把你自己鎖在外面。** 先建名單，再發布規則：
+管理者只有一個：`z8937200@gmail.com`。這個帳號直接寫在規則裡，不必建名單、也不必查 uid，發布規則後就能用。
+要換管理者的話，`js/fberrors.js` 的 `ADMIN_EMAIL`、規則全文和下面這份三個地方一起改，再重新發布規則。
 
-1. 登入 Slim，在「資料與設定」面板複製**你的 uid**。
-2. Firebase 主控台進 **Firestore Database → 資料**，建兩個集合：
-   - `allowlist`：文件 ID 填**你的 Gmail，全部小寫**，欄位隨便放一個（例如 `addedAt`，字串）。
-   - `admins`：文件 ID 填**你的 uid**，欄位同樣隨便放一個。這個集合 App 改不了，只能在主控台建。
-3. 把目前的規則全文另存一份，發布後有問題才貼得回去。
-4. 發布下面這份規則。
+先把目前的規則全文另存一份，發布後有問題才貼得回去。
 
 Firebase 主控台進 **Firestore Database → 規則（Rules）**，整段換成這份，按**發布**：
 
@@ -81,13 +77,10 @@ service cloud.firestore {
     }
     function myEmail() { return request.auth.token.email.lower(); }
     function isAdmin() {
-      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+      return signedIn() && myEmail() == 'z8937200@gmail.com';
     }
     function invited() {
-      return signedIn() && exists(/databases/$(database)/documents/allowlist/$(myEmail()));
-    }
-    match /admins/{uid} {
-      allow get: if signedIn() && request.auth.uid == uid;
+      return isAdmin() || (signedIn() && exists(/databases/$(database)/documents/allowlist/$(myEmail())));
     }
     match /allowlist/{email} {
       allow get: if signedIn() && (email == myEmail() || isAdmin());
@@ -112,7 +105,7 @@ service cloud.firestore {
 - `users/{uid}/...` 只有本人碰得到。新增與修改還要在名單內；讀取與刪除不用，
   所以被移除的人仍然拿得回、刪得掉自己的資料。
 - `allowlist` 只有管理者能看全部、能加人與移除，其他人只能查自己在不在上面。管理者不能移除自己。
-- `admins` 誰都不能從 App 改。
+- 管理者認的是登入的 Google 帳號，誰都不能從 App 改。
 - 沒登入或 Email 沒驗證的人什麼都碰不到。
 
 之後要加人，在 App 的「資料與設定 → 成員名單」輸入對方的 Gmail 就好，不必再進主控台。
@@ -136,10 +129,7 @@ service cloud.firestore {
 **他自己刪帳號：** 「資料與設定」最下面有「刪除全部資料與帳號」。刪完後名單上還留著他的 Email，
 要由你移除。刪到一半斷線的話，他下次登入會看到「繼續刪除」。
 
-### 你的 uid 在哪裡
-
-登入之後，右上角狀態籤打開的「資料與設定」面板會顯示**你的 uid** 與一顆**複製 uid**。
-它是你在 Firestore 裡的資料夾名稱，建立 `admins` 那份文件時要填它。
+### 第一次登入之前
 
 登入前請先確認第 2 節第 4 步做了：**Authentication → Sign-in method 裡的 Google 必須是啟用狀態**，
 沒開的話按下去只會失敗。登入失敗時面板會用中文告訴你下一步，照著做就行。
@@ -195,7 +185,7 @@ GitHub Pages 會把站台放在 `/<repo 名稱>/` 底下，寫死斜線開頭等
 
 | 區塊 | 做什麼 |
 |---|---|
-| 模式與登入 | 現在是本機還是 Firestore、登入中的帳號、登入與登出、**你的 uid 與複製鈕**；同步層沒接上時這裡會講原因、給規則全文與複製鈕 |
+| 模式與登入 | 現在是本機還是 Firestore、登入中的帳號、登入與登出；同步層沒接上時這裡會講原因、給規則全文與複製鈕 |
 | 這台裝置有登入前的舊紀錄 | 登入後輸入的資料直接進雲端，不用搬。只有這台裝置留著登入前的紀錄時才會出現，搬過就消失 |
 | 備份 | 匯出 JSON、匯出兩個 CSV、匯入 JSON |
 | 目標設定 | 蛋白目標、熱量基礎上限、飲水目標、換日時間、目標體重與體脂 |
@@ -314,7 +304,7 @@ await slim.store.importAll(備份物件)
 多人版之前就在用的帳號，上線新版**之前**先做這兩件：
 
 1. 用舊版匯出一份 JSON 備份，記下目標數字。升級後對一次。
-2. 在 Firebase 主控台確認 `users/<你的 uid>/profile/me` 有 `kcalTargetBase`。沒有的話，新版會顯示「沒有設目標」，匯入剛才的備份就會回來。
+2. 在 Firebase 主控台確認 `users` 底下你那一份的 `profile/me` 有 `kcalTargetBase`。沒有的話，新版會顯示「沒有設目標」，匯入剛才的備份就會回來。
 
 身體頁的理想範圍原本寫在程式裡，現在跟著帳號走。上線後匯入一次自己的範圍檔（只有 `profile.ranges` 的 JSON），
 沒匯入之前，體脂肪量、肌肉量、骨骼肌、內臟脂肪、細胞外液的範圍會顯示「—」。

@@ -18,7 +18,7 @@ import {
 } from './schema.js';
 import { sortFoods } from './schema.js';
 import { toast } from './ui.js';
-import { firestoreErrorText } from './fberrors.js';
+import { ADMIN_EMAIL, firestoreErrorText } from './fberrors.js';
 
 // 13.2.0 不是為了新功能，是為了 Firebase AI Logic：10.14.1 的 gstatic 上根本沒有
 // firebase-ai.js（實測 404），最早出現在 11.8.0，而官方要求最低 12.17.0。
@@ -374,19 +374,22 @@ export async function createFirestoreStore(handle) {
     // 問這個帳號在不在名單。失敗直接往上拋，由 access.js 分辨「不在名單」與「問不到」。
     // 一定要問伺服器：離線快取可能是舊的，拿它說「你沒被邀請」會冤枉人。
     async checkMembership() {
-      const [member, admin, gone] = await allOrFirstError([
+      const [member, gone] = await allOrFirstError([
         () => F.getDocFromServer(F.doc(db, 'allowlist', myEmail)),
-        () => F.getDocFromServer(F.doc(db, 'admins', user.uid)),
         () => F.getDocFromServer(deletionRef()),
       ]);
-      return { member: member.exists(), admin: admin.exists(), deleting: gone.exists() };
+      // 管理者不必寫在名單裡，免得把自己鎖在外面。
+      const admin = myEmail === ADMIN_EMAIL;
+      return { member: admin || member.exists(), admin, deleting: gone.exists() };
     },
 
     // 成員名單，只有管理者用得到。名單是「誰能進來」，所以每一步都等伺服器回覆才算數。
     members: {
       async list() {
         const snap = await F.getDocsFromServer(F.collection(db, 'allowlist'));
-        return snap.docs.map((d) => ({ email: d.id, ...d.data() })).sort((a, b) => a.email.localeCompare(b.email));
+        const rows = snap.docs.map((d) => ({ email: d.id, ...d.data() }));
+        if (!rows.some((x) => x.email === myEmail)) rows.push({ email: myEmail });
+        return rows.sort((a, b) => a.email.localeCompare(b.email));
       },
       add: (email) => F.setDoc(F.doc(db, 'allowlist', email), { addedAt: nowIso() }),
       remove: (email) => F.deleteDoc(F.doc(db, 'allowlist', email)),
