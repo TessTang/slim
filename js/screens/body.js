@@ -3,6 +3,8 @@ import { SOURCES } from '../schema.js';
 import { rangeOf, personAge } from '../ranges.js';
 import { TK, SANS, MONO } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
+import { goalGaps } from '../goal-line.js';
+import { machineName } from '../machines.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
 
 const E = el;
@@ -291,6 +293,21 @@ export default {
           + (ctx.profile.goal === 'cut' ? '。要減的是脂肪，肌肉一公斤都不能掉。' : '。')));
     }
 
+    // 離目標還差多少。橫條的右端就是目標，從採用目標那天開始算。
+    function goalBlock() {
+      const gaps = goalGaps(ctx.profile, state.metrics);
+      if (!gaps.length) return null;
+      return E('div', { dataset: { goals: '1' }, style: card({ padding: '14px 16px' }) },
+        ...gaps.map((x, i) => E('div', { dataset: { goal: x.key }, style: { marginTop: i ? '14px' : '0' } },
+          E('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '10px' } },
+            E('span', { style: { fontSize: '14px', color: TK.ink70 } }, `目標${x.label}`),
+            E('span', { style: { fontFamily: MONO, fontSize: '16px' } }, x.now === null ? `${x.goal} ${x.unit}` : `${x.now} → ${x.goal} ${x.unit}`)),
+          x.now === null ? null : E('div', { style: { height: '12px', background: TK.cardSunk, marginTop: '8px', borderRadius: '999px', boxShadow: SUNK, borderRight: `3px solid ${TK.ink}` } },
+            E('div', { style: { height: '12px', width: `${x.pct}%`, background: TK.accent, borderRadius: '999px' } })),
+          E('div', { style: { fontSize: '13px', color: TK.ink62, marginTop: '6px' } },
+            x.text + (x.now === null ? '' : ` · ${machineName(ctx.profile, x.source)} ${x.date}`)))));
+    }
+
     const hasGoal = () => !!(ctx.profile.goalWeightKg || ctx.profile.goalBodyFatPct);
 
     function metricTable(rows, metric) {
@@ -525,6 +542,8 @@ export default {
         E('div', { style: { fontSize: '13px', color: TK.ink70, marginTop: '2px' } }, '兩台機器分開存、分開看，數值不互通')));
       root.appendChild(machineTabs());
       if (alertEl) root.appendChild(alertEl);
+      const goals = goalBlock();
+      if (goals) root.appendChild(goals);
       root.appendChild(state.source === 'gym' ? gymBody(metric) : homeBody(metric));
       if (state.formOpen) {
         root.appendChild(formBlock());

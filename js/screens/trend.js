@@ -4,6 +4,8 @@ import { addDays, dateRange, dayTotals, macroTargets, bandSide, movingAverage, m
 import { TRACKS, displayOf, trackOf, n0 } from '../tracks.js';
 import { TK, SANS } from '../tokens.js';
 import { profileOn } from '../snapshot.js';
+import { goalGaps } from '../goal-line.js';
+import { machineName } from '../machines.js';
 import { card, sunkInput, pill } from '../skin.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
 
@@ -141,7 +143,7 @@ function axes(dates, ticks, yOf, fmtTick) {
   return frag;
 }
 
-function lineChart({ dates, series, unit, decimals }) {
+function lineChart({ dates, series, unit, decimals, goal }) {
   const g = GEO;
   const plotW = g.w - g.l - g.r;
   const step = plotW / Math.max(1, dates.length);
@@ -151,6 +153,7 @@ function lineChart({ dates, series, unit, decimals }) {
 
   const all = [];
   series.forEach((s) => s.points.forEach((p) => { if (p.value != null) all.push(p.value); }));
+  if (goal != null) all.push(goal);
   const lo = Math.min.apply(null, all);
   const hi = Math.max.apply(null, all);
   const pad = (hi - lo) * 0.18 || Math.max(0.5, Math.abs(hi) * 0.02);
@@ -164,6 +167,18 @@ function lineChart({ dates, series, unit, decimals }) {
     style: 'display:block;width:100%;height:auto;touch-action:pan-y',
   });
   svg.appendChild(axes(dates, ticks, yOf, (v) => String(Math.round(v * 10) / 10)));
+
+  if (goal != null) {
+    const line = sv('line', {
+      x1: g.l, y1: yOf(goal), x2: g.w - g.r, y2: yOf(goal), stroke: TK.ink, 'stroke-width': 1.5, 'stroke-dasharray': '2 4',
+    });
+    line.dataset.goalLine = String(goal);
+    svg.appendChild(line);
+    svg.appendChild(sv('text', {
+      x: g.l + 2, y: Math.max(g.t + 10, yOf(goal) - 6), fill: TK.ink, 'font-size': 12, 'font-weight': 700,
+      stroke: SURFACE, 'stroke-width': 3.5, 'paint-order': 'stroke', 'font-family': SANS,
+    }, `目標 ${goal} ${unit}`));
+  }
 
   series.forEach((s) => {
     const ma = movingAverage(s.points, 7);
@@ -449,6 +464,7 @@ export default {
       girth: viewPref('trend.girth', 'waistCm', GIRTHS.map((g) => g.key)),
       days: [],
       metrics: [],
+      allMetrics: [],
     };
 
     function applyRange(id) {
@@ -463,6 +479,7 @@ export default {
 
     async function load() {
       state.days = await ctx.store.listDays(state.from, state.to);
+      state.allMetrics = await ctx.store.listMetrics('2000-01-01', ctx.date);   // 還差多少看最近一次，不看圖上的範圍
       state.metrics = await ctx.store.listMetrics(state.from, state.to);
     }
 
@@ -472,7 +489,8 @@ export default {
         .map((m) => ({ date: m.date, value: read(m) }));
     }
 
-    function weightLike(read, unit, decimals, titleText, capText) {
+    function weightLike(read, unit, decimals, titleText, capText, goalKey) {
+      const gap = goalKey ? goalGaps(ctx.profile, state.allMetrics).find((x) => x.key === goalKey) : null;
       const dates = dateRange(state.from, state.to);
       const series = ['gym', 'home'].map((k) => ({
         key: k, label: SOURCES[k], color: SERIES_COLOR[k], points: pointsOf(k, read),
@@ -487,7 +505,12 @@ export default {
           '這段區間兩台機器都沒有資料，沒有線可以畫。先去「身體」記一次量測。'));
         return box;
       }
-      box.appendChild(lineChart({ dates, series: used, unit, decimals }));
+      box.appendChild(lineChart({ dates, series: used, unit, decimals, goal: gap ? gap.goal : null }));
+      if (gap) {
+        box.appendChild(E('p', { dataset: { goalGap: goalKey }, style: { fontSize: '14px', lineHeight: '1.8', color: TK.ink, padding: '8px 0 0' } },
+          `目標 ${gap.goal} ${unit}，${gap.text}` + (gap.now === null ? '。' : `（${machineName(ctx.profile, gap.source)} ${gap.date.slice(5)} 量到 ${gap.now} ${unit}）。`)
+          + (goalKey === 'bodyFatPct' ? '只跟主要機器的數字比。' : '')));
+      }
       const keys = [];
       used.forEach((s) => {
         keys.push({
@@ -684,11 +707,11 @@ export default {
     function chartArea() {
       if (state.metric === 'weight') {
         return weightLike((m) => m.weightKg, 'kg', 1, '體重 kg',
-          '體重每天會因為水分上下跳。實線是 7 日移動平均，淡點是每次量到的原始值；要看的是線不是點。');
+          '體重每天會因為水分上下跳。實線是 7 日移動平均，淡點是每次量到的原始值；要看的是線不是點。', 'weightKg');
       }
       if (state.metric === 'bodyFat') {
         return weightLike((m) => m.bodyFatPct, '%', 1, '體脂率 %',
-          (ctx.profile.goalBodyFatPct ? '體脂率是這個階段真正的目標。' : '體脂率每次量都會有誤差，看幾週的走勢。') + '實線是 7 日移動平均，淡點是原始值。');
+          (ctx.profile.goalBodyFatPct ? '體脂率是這個階段真正的目標。' : '體脂率每次量都會有誤差，看幾週的走勢。') + '實線是 7 日移動平均，淡點是原始值。', 'bodyFatPct');
       }
       if (state.metric === 'girth') {
         const gg = GIRTHS.find((x) => x.key === state.girth);
