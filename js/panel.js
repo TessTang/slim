@@ -6,6 +6,7 @@ import { MEALS, SOURCES } from './schema.js';
 import { el, clear, toast } from './ui.js';
 import { createLocalStore } from './store.js';
 import { checkRestore } from './backup.js';
+import { clearAiResults } from './ai-job.js';
 import {
   FIRESTORE_RULES, RULES_WHERE, RULES_WHY, firestoreGuidance, isQuietReason,
 } from './fberrors.js';
@@ -332,7 +333,7 @@ export function openPanel(ctx) {
           type: 'button', class: 'btn', disabled: !user,
           dataset: { testid: 'panel-signout' },
           onclick: async () => {
-            try { await store.signOut(); toast('已登出', 'info'); close(); ctx.onAuthChanged && ctx.onAuthChanged(); } catch (err) { toast(`登出失敗：${err.message || err}`, 'alert'); }
+            try { await store.signOut(); clearAiResults(); toast('已登出', 'info'); close(); ctx.onAuthChanged && ctx.onAuthChanged(); } catch (err) { toast(`登出失敗：${err.message || err}`, 'alert'); }
           },
         }, '登出')),
       user ? uidBlock(user.uid) : null,
@@ -439,7 +440,7 @@ export function openPanel(ctx) {
   let uploadPending = null;
 
   async function readLocalDump() {
-    const localStore = createLocalStore();
+    const localStore = createLocalStore(null, store.user && store.user.uid);
     return localStore.exportAll();
   }
 

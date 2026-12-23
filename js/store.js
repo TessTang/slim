@@ -12,12 +12,9 @@ import {
   newId, nowIso, METRIC_NUMBER_FIELDS, sortFoods,
 } from './schema.js';
 import { fbFallback } from './fberrors.js';
+import { prefixFor } from './scope.js';
 
 const PREFIX = 'slim:';
-const K_PROFILE = `${PREFIX}profile`;
-const K_FOODS = `${PREFIX}foods`;
-const K_DAYS = `${PREFIX}days`;
-const K_METRICS = `${PREFIX}metrics`;
 
 export function memoryStorage() {
   const map = new Map();
@@ -80,8 +77,14 @@ function normalizeMetric(raw) {
   return out;
 }
 
-export function createLocalStore(storageArg) {
+// uid 有給就只碰那個帳號在這台裝置上的資料（鍵名見 scope.js）。
+export function createLocalStore(storageArg, uid) {
   const storage = usableStorage(storageArg);
+  const prefix = prefixFor(uid);
+  const K_PROFILE = `${prefix}profile`;
+  const K_FOODS = `${prefix}foods`;
+  const K_DAYS = `${prefix}days`;
+  const K_METRICS = `${prefix}metrics`;
 
   const read = (key, fallback) => {
     const raw = storage.getItem(key);
@@ -242,7 +245,7 @@ const defaultLoadFirebase = () => import('./firebase.js');
 // 整頁變成「啟動失敗」。所以現在**建好就先探測一次**，在這裡失敗就退回本機，
 // 絕不讓它流到畫面上。契約 §2。
 export async function createStore(options = {}) {
-  const local = () => createLocalStore(options.storage);
+  const local = (uid) => createLocalStore(options.storage, uid);
   if (options.forceLocal) return local();
 
   const loadConfig = options.loadConfig || defaultLoadConfig;
@@ -259,7 +262,7 @@ export async function createStore(options = {}) {
 
   // 退回本機，但該留的都留著：她確實登入了，這件事不可以丟。
   const asConfigured = (reason, user) => {
-    const s = local();
+    const s = local(user && user.uid);
     s.configured = true;
     s.projectId = config.projectId;
     if (reason) s.fallbackReason = reason;

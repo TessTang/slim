@@ -7,6 +7,9 @@ import { CARB_PCT_LO, CARB_PCT_HI } from './schema.js';
 
 export const isLegacyProfile = (p) => !!p && !p.onboardedAt && Number.isFinite(p.kcalTargetBase);
 
+// 多人版之前就在用的帳號。這台裝置上沒有寫帳號的舊資料只給它，不會跑到朋友的帳號裡。
+export const isOldAccount = (p) => isLegacyProfile(p) || !!(p && p.migratedAt);
+
 // 回要寫進 profile 的欄位；不需要升級就回 null。
 export function legacyPatch(profile, nowIso) {
   if (!isLegacyProfile(profile)) return null;

@@ -15,7 +15,9 @@
 // 持久化由呼叫端決定（startAiJob 的 persist）。目前只有報告會寫：它是唯讀的散文，留著
 // 隔天還看得到；估算的 JSON 刻意不留，不然關掉再開會冒出一份來路不明的待匯入資料。
 
-const PERSIST_PREFIX = 'slim:aiResult:';
+import { scopedKey, onScopeChange } from './scope.js';
+
+const keyOf = (slot) => scopedKey(`aiResult:${slot}`);
 const SLOTS = ['reply', 'report'];
 
 // note 是「正在跑的這一次想對她說的一句話」（目前只有重試用）。放在這裡而不是畫面裡，
@@ -25,6 +27,15 @@ const job = { kind: null, asking: false, error: null, at: 0, note: '' };
 const results = { reply: null, report: null };
 const listeners = new Set();
 let loaded = false;
+// 換帳號：上一個人的結果不留在記憶體裡。work 還在跑的話，generation 讓它回來時不寫進新帳號。
+let generation = 0;
+function forget() {
+  generation += 1;
+  loaded = false;
+  Object.assign(job, { kind: null, asking: false, error: null, at: 0, note: '' });
+  for (const slot of SLOTS) results[slot] = null;
+}
+onScopeChange(forget);
 
 function emit() {
   listeners.forEach((fn) => {
@@ -37,7 +48,7 @@ function loadOnce() {
   loaded = true;
   for (const slot of SLOTS) {
     try {
-      const raw = localStorage.getItem(PERSIST_PREFIX + slot);
+      const raw = localStorage.getItem(keyOf(slot));
       if (!raw) continue;
       const obj = JSON.parse(raw);
       if (obj && typeof obj.text === 'string') results[slot] = obj;
@@ -63,13 +74,21 @@ export function setAiResult(slot, value, opts) {
   results[slot] = value || null;
   if (opts && opts.persist) {
     try {
-      if (value) localStorage.setItem(PERSIST_PREFIX + slot, JSON.stringify(value));
-      else localStorage.removeItem(PERSIST_PREFIX + slot);
+      if (value) localStorage.setItem(keyOf(slot), JSON.stringify(value));
+      else localStorage.removeItem(keyOf(slot));
     } catch (err) {
       // 寫不進去就只活在這次開著的期間，不是錯誤。
     }
   }
   emit();
+}
+
+// 登出時呼叫。報告裡有體重與體脂，不留在共用的裝置上。
+export function clearAiResults() {
+  for (const slot of SLOTS) {
+    try { localStorage.removeItem(keyOf(slot)); } catch (err) { /* 無痕模式 */ }
+  }
+  forget();
 }
 
 export function clearAiJobError() {
@@ -82,6 +101,7 @@ export function clearAiJobError() {
 // classify 由呼叫端給：這個檔不該知道 Gemini 的錯誤長什麼樣。
 export async function startAiJob({ kind, slot, meta, work, classify, persist }) {
   if (job.asking) return false;
+  const mine = generation;
   job.kind = kind || null;
   job.asking = true;
   job.error = null;
@@ -91,21 +111,25 @@ export async function startAiJob({ kind, slot, meta, work, classify, persist }) 
   // work 拿得到一個 setNote：中途想說什麼（「正在再試一次」）就呼叫它，畫面會跟著更新。
   // 沒呼叫就是沒話說，不是錯誤。
   const setNote = (text) => {
-    if (!job.asking) return;
+    if (!job.asking || mine !== generation) return;
     job.note = String(text == null ? '' : text);
     emit();
   };
   try {
     const text = await work(setNote);
+    if (mine !== generation) return false;   // 等的時候換了帳號，這份不是現在這個人的
     job.asking = false;
     setAiResult(slot, { text, meta: meta || null, at: Date.now() }, { persist });
   } catch (err) {
+    if (mine !== generation) return false;
     job.error = classify ? classify(err)
       : { text: (err && err.message) ? err.message : String(err) };
   } finally {
-    job.asking = false;
-    job.note = '';
-    emit();
+    if (mine === generation) {
+      job.asking = false;
+      job.note = '';
+      emit();
+    }
   }
   return true;
 }

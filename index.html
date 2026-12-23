@@ -70,7 +70,8 @@ import { createStore, createLocalStore } from './js/store.js';
 import { seedIfEmpty } from './js/seed.js';
 import { todayKey, addDays, weekdayLabel } from './js/nutrition.js';
 import { DEFAULT_PROFILE } from './js/schema.js';
-import { legacyPatch } from './js/migrate.js';
+import { legacyPatch, isOldAccount } from './js/migrate.js';
+import { setScope, claimLegacy } from './js/scope.js';
 import { el, clear, toast } from './js/ui.js';
 import { openPanel, fallbackHelp } from './js/panel.js';
 
@@ -342,6 +343,9 @@ window.addEventListener('hashchange', () => {
     };
   }
 
+  const uid = (app.store.user && app.store.user.uid) || '';
+  setScope(uid);   // 之後讀寫這台裝置上的東西都只碰這個帳號的
+
   try {
     app.profile = await app.store.strict.getProfile();
   } catch (err) {
@@ -349,6 +353,8 @@ window.addEventListener('hashchange', () => {
     app.profileUnread = true;   // 設定面板看到這個就不給存，免得用預設值蓋掉目標
     toast('讀不到你的目標，畫面上的目標先不要當真。' + ((err && err.message) || err), 'alert');
   }
+
+  if (uid && !app.profileUnread && isOldAccount(app.profile)) claimLegacy(uid);
 
   // 多人版之前的帳號：把原本由程式預設值頂著的幾項寫進帳號，畫面上的數字不變。
   const legacy = app.profileUnread ? null : legacyPatch(app.profile, new Date().toISOString());

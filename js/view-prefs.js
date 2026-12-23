@@ -11,15 +11,18 @@
 // 只放「使用者選的檢視狀態」。輸入中的草稿、已選未存的清單、搜尋字、已選照片一律不放——
 // 那些是「對某一天做的事」，跟著日期走掉才合理。
 
-const KEY = 'slim:viewPrefs';
+import { scopedKey, onScopeChange } from './scope.js';
+
+const NAME = 'viewPrefs';
 
 let cache = null;
+onScopeChange(() => { cache = null; });
 
 function load() {
   if (cache) return cache;
   cache = {};
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = localStorage.getItem(scopedKey(NAME));
     if (raw) {
       const obj = JSON.parse(raw);
       if (obj && typeof obj === 'object' && !Array.isArray(obj)) cache = obj;
@@ -43,7 +46,7 @@ export function setViewPref(name, value) {
   if (next[name] === value) return;
   next[name] = value;
   try {
-    localStorage.setItem(KEY, JSON.stringify(next));
+    localStorage.setItem(scopedKey(NAME), JSON.stringify(next));
   } catch (err) {
     // 寫不進去也要讓 cache 生效——至少這次開著的期間還記得。
   }
