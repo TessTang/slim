@@ -77,3 +77,9 @@ export function bodyFatBand(sex, age, pct, { exact = false } = {}) {
   const id = FAT_IDS[row.cuts.filter((c) => v >= c).length];
   return { id, label: FAT_LABELS[id], min: row.cuts[0], max: row.cuts[2] - 1 };
 }
+
+// 燈箱要整張列出來時用的。
+export const FIBER_AGES = ['18 歲', '19–30 歲', '31–50 歲', '51–70 歲', '71 歲以上'];
+export const FAT_AGES = FAT.map((r) => r.label);
+export const fiberRowsOf = (sex) => FIBER.map((r) => r[sex]);
+export const fatRowsOf = (sex) => FAT.map((r) => r[sex]);
