@@ -253,10 +253,10 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
   for (const x of home) lines.push(metricRow(x));
   if (!home.length) lines.push('| （這段期間沒有家裡量測） | | | | | | | | | | |');
 
-  lines.push('', '## 實測 TDEE（我的程式算的，公式：平均攝取 + 體重變化 kg × 7700 / 天數）', '');
+  lines.push('', '## 實測 TDEE（我的程式算的，公式：平均攝取 − 體重變化 kg × 7700 ÷ 兩次量測相隔天數）', '');
   if (measuredTdee && isNum(measuredTdee.tdee)) {
     lines.push(`- 實測 TDEE ${Math.round(measuredTdee.tdee)} kcal`,
-      `- 取樣 ${measuredTdee.daysUsed} 天，期間體重變化 ${num(measuredTdee.weightDeltaKg, 2)} kg，` +
+      `- 兩次量測相隔 ${measuredTdee.daysUsed} 天，期間體重變化 ${num(measuredTdee.weightDeltaKg, 2)} kg，` +
       `平均攝取 ${Math.round(nz(measuredTdee.avgIntake))} kcal`,
       `- 對照公式估值 ${nz(p.tdeeFormula)} kcal，差距 ${Math.round(measuredTdee.tdee - nz(p.tdeeFormula))} kcal`);
   } else {

@@ -257,7 +257,7 @@ function drawSummary(ctx, x, y, { profile, summary, tdee }) {
 
   // 實測 TDEE 放在最底下一行：它是整段期間才算得出來的數字，不屬於任何一格。
   const line = tdee && Number.isFinite(tdee.tdee)
-    ? `實測 TDEE ${thou(tdee.tdee)} kcal（取樣 ${tdee.daysUsed} 天，平均攝取 ${thou(tdee.avgIntake)} kcal）` +
+    ? `實測 TDEE ${thou(tdee.tdee)} kcal（相隔 ${tdee.daysUsed} 天，平均攝取 ${thou(tdee.avgIntake)} kcal）` +
       (p.tdeeFormula ? ` · 公式估 ${thou(p.tdeeFormula)} kcal` : '')
     : '實測 TDEE：資料不足 7 天，目前只能用公式估值';
   // 有氧與重訓接在同一行的右半：它們是「這段期間做了什麼」而不是「吃了什麼」，

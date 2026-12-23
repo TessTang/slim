@@ -320,7 +320,8 @@ export function measuredTdee(days, metrics, windowDays = 14) {
 
   const first = inWindow[0];
   const last = inWindow[inWindow.length - 1];
-  const daysUsed = diffDays(first.date, last.date) + 1;
+  // 兩次量測相隔幾天，是日期相減、不加 1：14 號減 1 號是 13 天的變化量。
+  const daysUsed = diffDays(first.date, last.date);
   const span = dateRange(first.date, last.date);
   const byDate = new Map((Array.isArray(days) ? days : []).map((d) => [d.date, d]));
   const intakes = [];
@@ -330,13 +331,15 @@ export function measuredTdee(days, metrics, windowDays = 14) {
     const t = dayTotals(day);
     if (t.count > 0) intakes.push(t.kcal);
   }
-  // 「資料不足 7 天」只需要這一道：intakes 一定不多於 daysUsed，
-  // 所以另外再擋一次 daysUsed < 7 是永遠跑不到的死碼。
+  // 「資料不足 7 天」只需要這一道：有 7 天攝取就代表兩次量測至少相隔 6 天，
+  // 所以下面的除數不可能是 0。
   if (intakes.length < 7) return null;
 
   const avgIntake = r2(intakes.reduce((a, b) => a + b, 0) / intakes.length);
   const weightDeltaKg = r2(last.weightKg - first.weightKg);
-  const tdee = r2(avgIntake + (weightDeltaKg * 7700) / daysUsed);
+  // 減號不可以寫成加號：瘦了代表身體另外燒掉了庫存，消耗要比吃進去的多。
+  // 2026-12-23 以前寫成加號，每天吃 1470、13 天瘦 1 kg 會算出 878，實際約 2062。
+  const tdee = r2(avgIntake - (weightDeltaKg * 7700) / daysUsed);
   return { tdee, daysUsed, weightDeltaKg, avgIntake };
 }
 

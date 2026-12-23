@@ -624,9 +624,10 @@ export default {
         style: { fontSize: '40px', fontWeight: '700', lineHeight: '1.15', paddingTop: '2px', letterSpacing: '-0.5px', color: TK.ink },
       }, Math.round(res.tdee) + ' kcal'));
       tile.appendChild(E('div', { style: { fontSize: '13px', lineHeight: '1.75', color: TK.ink70, paddingTop: '4px' } },
-        '用了 ' + res.daysUsed + ' 天資料 · 平均攝取 ' + Math.round(res.avgIntake) + ' kcal · 體重變化 ' +
+        '兩次量測相隔 ' + res.daysUsed + ' 天 · 平均攝取 ' + Math.round(res.avgIntake) + ' kcal · 體重變化 ' +
         (res.weightDeltaKg > 0 ? '+' : '') + Math.round(res.weightDeltaKg * 100) / 100 + ' kg。公式估值是 ' +
-        ctx.profile.tdeeFormula + ' kcal，實測比公式準。'));
+        ctx.profile.tdeeFormula + ' kcal。漏記食物、單日水分變化都會讓實測值偏掉：照這次相隔的天數，單日差 1 kg 就約差 '
+        + Math.round(7700 / res.daysUsed) + ' kcal。'));
       return tile;
     }
 
