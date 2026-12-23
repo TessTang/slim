@@ -30,13 +30,18 @@ const n0 = (v) => fmt.num(v, 0);
 // 舊資料沒有 servingLabel（契約 2026-12-07 才補進來），退回「份」。
 const unitWord = (item) => (item.unit === 'g' ? 'g' : (item.servingLabel || '份'));
 
+// 存到一半切去別頁再回來，要先等它存完，不然畫面會是舊的。等太久就先顯示。
+let lastSave = Promise.resolve();
+
 export default {
   id: 'today',
   label: '今日',
 
   async mount(container, ctx) {
     const timers = new Set();
+    await Promise.race([lastSave, new Promise((r) => { setTimeout(r, 3000); })]);
     let day = await ctx.store.getDay(ctx.date);
+    let cardioDraft = null;   // 有氧打好還沒按「存」的數字，重畫時留著
     let foods = await ctx.store.listFoods();
     let lastMetric = await latestWeight(ctx.store, ctx.date);
     let expanded = null;      // null | 'kcal' | 'protein' | 'carb' | 'fat'
@@ -98,6 +103,7 @@ export default {
       typing = false;         // 已經送出去存的，存好就該更新畫面；之後又開始打字會再記起來
       waiting += 1;
       saving = saving.then(() => persistOne(mutate));
+      lastSave = saving;
       return saving;
     }
 
@@ -970,15 +976,17 @@ export default {
 
       // 打字不寫入，按「存」才寫入——不然在手機上打完收鍵盤，根本不知道存了沒。
       const saveCardio = () => {
+        if (input.validity.badInput) { toast('有氧消耗要填數字', 'alert'); return; }
         const raw = input.value.trim();
+        const saved = (ok) => { if (ok && cardioDraft === raw) cardioDraft = null; };
         if (raw === '') {
-          persist((d) => { d.cardioKcal = null; });
+          persist((d) => { d.cardioKcal = null; }).then(saved);
           toast(noCeiling ? '有氧消耗已清掉' : '有氧消耗已清掉，今日上限回到基礎值', 'info');
           return;
         }
         const v = Math.max(0, Number(raw));
         if (!Number.isFinite(v)) { toast('有氧消耗要填數字', 'error'); return; }
-        persist((d) => { d.cardioKcal = v; });
+        persist((d) => { d.cardioKcal = v; }).then(saved);
         toast(`有氧 ${n0(v)} kcal 已存${noCeiling ? '' : `，今日上限加回一半 ${n0(v * CARDIO_REFUND)}`}`, 'ok');
       };
 
@@ -988,7 +996,8 @@ export default {
         min: '0',
         step: '10',
         placeholder: '0',
-        value: cardio == null ? '' : String(cardio),
+        value: cardioDraft !== null ? cardioDraft : cardio == null ? '' : String(cardio),
+        oninput: () => { cardioDraft = input.value.trim(); },
         dataset: { testid: 'cardio-input' },
         'aria-label': '有氧消耗 kcal',
         onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); saveCardio(); } },
