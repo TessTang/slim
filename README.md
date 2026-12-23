@@ -170,8 +170,13 @@ repo 裡只有程式碼，健康資料全部在 Firestore，不會進 git。
 
 `.nojekyll` 這個空檔要留著。少了它，GitHub Pages 會用 Jekyll 處理檔案，底線開頭的路徑會被吃掉。
 
-手機上用 Safari 或 Chrome 打開那個網址，選**加入主畫面**，就會像一個 App：
-沒有網址列、自己的圖示、深色底。這靠的是 `manifest.json` 與 `icons/` 兩個 SVG 圖示。
+裝到手機主畫面，就會像一個 App：沒有網址列、有自己的圖示。
+
+- **iPhone：** 用 Safari 打開網址，按分享鈕，選**加入主畫面**。第一次從圖示打開可能要再登入一次。
+- **Android：** 用 Chrome 打開網址，按右上角選單，選**安裝應用程式**或**加到主畫面**。
+- 從 LINE 或 IG 裡面打開的網頁不能安裝，要先改用 Safari 或 Chrome 開。
+
+這靠的是 `manifest.json` 與 `icons/`。iPhone 的圖示只認 PNG（`apple-touch-icon.png`），改 SVG 時 PNG 要一起重產。
 
 `manifest.json` 裡的 `start_url` 與 `scope` 都是相對路徑 `./`，**不要改成 `/`**。
 GitHub Pages 會把站台放在 `/<repo 名稱>/` 底下，寫死斜線開頭等於指到別人的站，一上線就壞。
@@ -237,7 +242,7 @@ await slim.store.importAll(備份物件)
 | `js/onboard.js`、`js/targets.js` | 第一次使用的問卷、建議目標怎麼算 |
 | `js/seed.js` | 第一次啟動寫入的五樣食物（照包裝上的營養標示）。不種任何量測 |
 | `js/screens/` | 五個畫面 |
-| `manifest.json`、`icons/` | PWA：加到主畫面用的名稱、顏色與兩個 SVG 圖示 |
+| `manifest.json`、`icons/` | PWA：加到主畫面用的名稱、顏色與圖示（SVG 與 PNG） |
 | `tests.html` | 核心測試，打開就跑。**只在本機，不在 repo 裡** |
 
 ---

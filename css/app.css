@@ -754,15 +754,6 @@ main button:active:not(:disabled):not(.item-del):not(.stepper-btn) {
   line-height: 1.7;
 }
 
-.gate-fine {
-  margin-top: 22px;
-  padding-top: 16px;
-  border-top: var(--rule);
-  font-size: var(--fs-label);
-  color: var(--ink-62);
-  line-height: 1.75;
-}
-
 /* 沒有設目標的量柱：同樣的位置，只放數字 */
 .gauge-plain { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .gauge-plain b { font-size: var(--fs-h1); }

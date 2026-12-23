@@ -8,7 +8,8 @@
 <title>Slim · 飲食與減脂紀錄</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
-<link rel="apple-touch-icon" href="icons/icon.svg">
+<!-- iPhone 的主畫面圖示只認 PNG。 -->
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
 <meta name="application-name" content="Slim">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -49,7 +50,6 @@ addEventListener('DOMContentLoaded', function () {
     <p class="gate-p" id="gate-msg">這裡面是你的飲食、體重與體組成紀錄，登入之後才看得到。</p>
     <button type="button" class="gate-btn" id="gate-signin" data-testid="gate-signin">用 Google 帳號登入</button>
     <p class="gate-note" id="gate-err" role="alert" hidden></p>
-    <p class="gate-fine">只有名單裡的人能使用。資料存在站長的 Firebase，其他成員看不到，但站長在後台技術上看得到。照片不會存進資料庫，按「問 AI」時才會送到 Google。你隨時可以匯出或刪除自己的資料。</p>
   </div>
 </div>
 
@@ -322,11 +322,7 @@ function showGate() {
   const inside = embeddedIn(navigator.userAgent);
   if (inside) {
     btn.before(el('p', { class: 'gate-note', dataset: { testid: 'gate-embedded' }, style: { marginBottom: '14px' } },
-      `你正在 ${inside} 裡面開這個網頁，Google 可能不讓你登入。請改用 Safari 或 Chrome 開啟。`,
-      el('button', {
-        type: 'button', class: 'btn', style: { width: '100%', marginTop: '10px' },
-        onclick: async () => { toast(await copyToClipboard(location.href) ? '網址已複製' : `複製不了，請自己輸入 ${location.href}`, 'info'); },
-      }, '複製網址')));
+      `你正在 ${inside} 裡面開這個網頁，Google 可能不讓你登入。請改用 Safari 或 Chrome 開啟。`));
   }
 
   btn.addEventListener('click', async () => {
