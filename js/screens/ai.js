@@ -6,6 +6,8 @@
 //   產出圖片           → 照片不離開這台裝置（圖是程式自己畫的）。
 //   營養標示           → 「用 AI 讀照片」那顆鈕會把照片送到 Gemini，同上。
 // 三條 API 路旁邊那條人工貼的路照舊，一個字沒動，照片完全不經過程式。
+import { reportNeedsConsent, reportConsentPatch } from '../consent.js';
+import { askReportConsent } from '../account.js';
 import { MEALS } from '../schema.js';
 import { el, clear, toast } from '../ui.js';
 import { dayTotals, addDays, measuredTdee, kcalCeiling, periodSummary } from '../nutrition.js';
@@ -548,7 +550,15 @@ export default {
     }
 
     // 期間分析報告。純文字、沒有照片、不寫資料庫——它回的是給人讀的散文，不是 JSON。
-    function askReport() {
+    async function askReport() {
+      if (reportNeedsConsent(ctx.profile, withPeriod())) {
+        const period = withPeriod();
+        if (!(await askReportConsent(period))) return undefined;
+        const patch = reportConsentPatch(ctx.profile, period);
+        ctx.profile = { ...ctx.profile, ...patch };
+        // 沒存成功只是下次會再問一次，這次已經同意了。
+        try { await ctx.store.strict.setProfile(patch); if (ctx.onProfileSaved) ctx.onProfileSaved(ctx.profile); } catch (err) { /* 下次再問 */ }
+      }
       return runAsk({
         kind: 'report',
         slot: 'report',
@@ -1136,7 +1146,7 @@ export default {
       // 寫一句通用的就一定有一種情況是說謊（契約 §8）。
       pad.appendChild(el('div', { class: 'ai-note', id: 'ai-est-privacy' },
         st.photos.length
-          ? '按下去這幾張照片會送到 Google 的 Gemini 讀取：只進這一次請求，' +
+          ? '請不要拍到人臉或文件。按下去這幾張照片會送到 Google 的 Gemini 讀取：只進這一次請求，' +
             '不存進資料庫、不留在這台裝置以外的地方。但它確實會離開這台裝置，' +
             '而免費方案的內容 Google 可能用於改善產品並經人工審閱。不想送就用下面那條路。'
           : '按下去會把你上面打的那段字送到 Google 的 Gemini：只進這一次請求，' +
@@ -1159,7 +1169,7 @@ export default {
         st.asking)));
 
       pad.appendChild(el('div', { class: 'ai-note', id: 'ai-est-privacy' },
-        '這一條送出去的只有上面那份指令裡的數字，一張照片都不會送。' +
+        '按下去會把上面那份指令裡的數字送到 Google 的 Gemini，一張照片都不會送。第一次會先列出內容，問過你才送。' +
         '回來的報告不寫進你的飲食紀錄，只留在這台裝置上；切日期、切分頁都不會弄掉它，' +
         '但重新載入或關掉 app，還在跑的那一次就救不回來了。'));
 

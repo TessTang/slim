@@ -940,3 +940,14 @@ table.data.ref.is-grid th, table.data.ref.is-grid td { padding-left: 5px; paddin
 .panel-input input.is-text { width: 170px; text-align: left; font-family: inherit; }
 .panel-btns.is-two { grid-template-columns: 1fr 1fr; }
 .panel-btns.is-two:empty { display: none; }
+
+/* 同意說明與對話框裡的文字 */
+.consent { margin: 0; }
+.consent dt { font-size: var(--fs-label); font-weight: 700; margin-top: 14px; }
+.consent dd { margin: 2px 0 0; font-size: var(--fs-label); color: var(--ink-70); line-height: 1.75; }
+.box-p { font-size: var(--fs-base); line-height: 1.75; margin: 12px 0 0; }
+.box-p.is-bad { color: var(--alert-ink); }
+.box-list { margin: 6px 0 0; padding-left: 20px; font-size: var(--fs-base); line-height: 1.75; }
+.ref-body .check-row { margin-top: 14px; }
+.ref-body .check-row, .gate-card .check-row { min-height: var(--tap-min); align-items: center; }
+.ref-body .check-row input, .gate-card .check-row input { margin: 0; }

@@ -3,6 +3,7 @@
 // 只負責畫面與存檔。能不能存由 targets.js 的 checkTargets 決定；
 // 這裡只擋「這次改動造成的」問題，原本就存著的舊數字不會讓人連喝水目標都改不了。
 
+import { CONSENT_KEYS } from './consent.js';
 import { el, clear, toast } from './ui.js';
 import { refButton } from './reflight.js';
 import { openOnboard } from './onboard.js';
@@ -81,6 +82,7 @@ export function screenImport(incoming, current, metrics, today) {
   if (!incoming) return { profile: incoming, dropped: [] };
   const out = { ...incoming };
   const dropped = [];
+  for (const k of CONSENT_KEYS) delete out[k];   // 同意是這個帳號自己按的，不從檔案帶進來
   if (out.birthYm && isMinor({ birthYm: out.birthYm }, today)) { delete out.birthYm; dropped.push('未滿 18 歲不能使用這個 App，出生年月沒有匯入'); }
   // 一次只拿掉一欄再重新檢查：熱量 300 會讓蛋白質看起來也超標，但蛋白質本身沒有錯。
   for (;;) {

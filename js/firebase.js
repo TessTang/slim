@@ -207,6 +207,7 @@ export async function createFirestoreStore(handle) {
   const root = `users/${user.uid}`;
   const docRef = (...segs) => F.doc(db, root, ...segs);
   const colRef = (name) => F.collection(db, root, name);
+  const deletionRef = () => docRef('meta', 'deletion');
 
   // raw 只管「跟 Firestore 講話」。模式、登入與錯誤處理都在下面那層。
   const raw = {
@@ -373,11 +374,12 @@ export async function createFirestoreStore(handle) {
     // 問這個帳號在不在名單。失敗直接往上拋，由 access.js 分辨「不在名單」與「問不到」。
     // 一定要問伺服器：離線快取可能是舊的，拿它說「你沒被邀請」會冤枉人。
     async checkMembership() {
-      const [member, admin] = await allOrFirstError([
+      const [member, admin, gone] = await allOrFirstError([
         () => F.getDocFromServer(F.doc(db, 'allowlist', myEmail)),
         () => F.getDocFromServer(F.doc(db, 'admins', user.uid)),
+        () => F.getDocFromServer(deletionRef()),
       ]);
-      return { member: member.exists(), admin: admin.exists() };
+      return { member: member.exists(), admin: admin.exists(), deleting: gone.exists() };
     },
 
     // 成員名單，只有管理者用得到。名單是「誰能進來」，所以每一步都等伺服器回覆才算數。
@@ -388,6 +390,39 @@ export async function createFirestoreStore(handle) {
       },
       add: (email) => F.setDoc(F.doc(db, 'allowlist', email), { addedAt: nowIso() }),
       remove: (email) => F.deleteDoc(F.doc(db, 'allowlist', email)),
+    },
+
+    // 登出與刪除帳號用的（流程在 account.js）。這裡都等伺服器真的回覆，不用 written()。
+    account: {
+      async reauth() {
+        const provider = new sdk.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ login_hint: user.email || '' });
+        await sdk.auth.reauthenticateWithPopup(auth.currentUser, provider);
+      },
+      // 還沒送到伺服器的寫入都送完了嗎。等到 ms 還沒完就回 false。
+      flushed: (ms) => Promise.race([
+        F.waitForPendingWrites(db).then(() => true, () => true),
+        new Promise((resolve) => { setTimeout(() => resolve(false), ms); }),
+      ]),
+      begin: () => F.setDoc(deletionRef(), { startedAt: F.serverTimestamp() }),
+      // 「刪除中」的標記最後才刪，中途斷掉下次才接得下去。
+      async wipe() {
+        for (const name of ['days', 'metrics', 'foods', 'profile']) {
+          const { docs } = await F.getDocsFromServer(colRef(name));
+          for (let i = 0; i < docs.length; i += 400) {
+            const batch = F.writeBatch(db);
+            docs.slice(i, i + 400).forEach((d) => batch.delete(docRef(name, d.id)));
+            await batch.commit();
+          }
+        }
+        await F.deleteDoc(deletionRef());
+      },
+      removeUser: () => sdk.auth.deleteUser(auth.currentUser),
+      // 清掉這台裝置的離線快取。別的分頁還開著時清不掉，不算失敗。之後要重新整理頁面。
+      forget: () => Promise.race([
+        F.terminate(db).then(() => F.clearIndexedDbPersistence(db)).catch(() => {}),
+        new Promise((resolve) => { setTimeout(resolve, 3000); }),
+      ]),
     },
 
     async signIn() { return store.user; },

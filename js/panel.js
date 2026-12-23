@@ -9,7 +9,7 @@ import { todayKey } from './nutrition.js';
 import { el, clear, toast } from './ui.js';
 import { createLocalStore } from './store.js';
 import { checkRestore } from './backup.js';
-import { clearAiResults } from './ai-job.js';
+import { signOutSafely, openDelete } from './account.js';
 import { cleanEmail } from './access.js';
 import { mountGoals, screenImport } from './panel-goals.js';
 import { mountDisplay } from './panel-display.js';
@@ -336,7 +336,7 @@ export function openPanel(ctx) {
           type: 'button', class: 'btn', disabled: !user,
           dataset: { testid: 'panel-signout' },
           onclick: async () => {
-            try { await store.signOut(); clearAiResults(); toast('已登出', 'info'); close(); ctx.onAuthChanged && ctx.onAuthChanged(); } catch (err) { toast(`登出失敗：${err.message || err}`, 'alert'); }
+            try { if (!(await signOutSafely(store))) return; toast('已登出', 'info'); close(); ctx.onAuthChanged && ctx.onAuthChanged(); } catch (err) { toast(`登出失敗：${err.message || err}`, 'alert'); }
           },
         }, '登出')),
       user ? uidBlock(user.uid) : null,
@@ -614,7 +614,7 @@ export function openPanel(ctx) {
           }, '移除'))),
       removing ? el('div', { class: 'panel-confirm', dataset: { testid: 'member-confirm' } },
         el('strong', null, `移除 ${removing}？`),
-        el('p', { class: 'panel-note' }, '他之後不能再記錄，也看不到一般畫面。登入後仍然可以匯出自己的資料。'),
+        el('p', { class: 'panel-note' }, '他之後不能再記錄，也看不到一般畫面。登入後仍然可以匯出或刪除自己的資料，請通知他。他的帳號還能登入，要連 AI 一起停，請等他取回資料後，到 Firebase 主控台的 Authentication 停用帳號。'),
         el('div', { class: 'panel-btns' },
           el('button', {
             type: 'button', class: 'btn-solid', dataset: { testid: 'member-remove-go' },
@@ -654,6 +654,14 @@ export function openPanel(ctx) {
       importSection());
   }
 
+  function deleteSection() {
+    if (!store.account || !store.user) return null;
+    return sec('刪除帳號', '刪掉你的全部紀錄和登入帳號。刪掉之後救不回來，建議先匯出備份。',
+      el('div', { class: 'panel-btns' }, el('button', {
+        type: 'button', class: 'btn', dataset: { testid: 'panel-delete' }, onclick: () => openDelete({ store }),
+      }, '刪除全部資料與帳號')));
+  }
+
   function render() {
     // 還沒登入（或退回本機）的人第一件事是登入，其他時候設定放最上面。
     const needLogin = store.mode === 'local' && store.configured;
@@ -687,7 +695,8 @@ export function openPanel(ctx) {
         needLogin ? null : modeSection(),
         membersSection(),
         uploadSection(),
-        backupSection())));
+        backupSection(),
+        deleteSection())));
   }
 
   render();

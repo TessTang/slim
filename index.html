@@ -49,8 +49,7 @@ addEventListener('DOMContentLoaded', function () {
     <p class="gate-p" id="gate-msg">這裡面是你的飲食、體重與體組成紀錄，登入之後才看得到。</p>
     <button type="button" class="gate-btn" id="gate-signin" data-testid="gate-signin">用 Google 帳號登入</button>
     <p class="gate-note" id="gate-err" role="alert" hidden></p>
-    <p class="gate-fine">資料存在你自己的 Firebase 專案裡，只有你這個帳號讀得到。
-      照片不會上傳，也不會存進資料庫。</p>
+    <p class="gate-fine">只有名單裡的人能使用。資料存在站長的 Firebase，其他成員看不到，但站長在後台技術上看得到。照片不會存進資料庫，按「問 AI」時才會送到 Google。你隨時可以匯出或刪除自己的資料。</p>
   </div>
 </div>
 
@@ -79,7 +78,8 @@ import {
   openPanel, fallbackHelp, authErrorText, copyToClipboard, download, backupName,
 } from './js/panel.js';
 import { canUse, refreshAccess } from './js/access.js';
-import { clearAiResults } from './js/ai-job.js';
+import { signOutSafely, openDelete, consentList, embeddedIn } from './js/account.js';
+import { needsConsent, consentPatch } from './js/consent.js';
 import { needsOnboard, openOnboard } from './js/onboard.js';
 import { isMinor } from './js/targets.js';
 import { bodyFrom } from './js/machines.js';
@@ -319,6 +319,16 @@ function showGate() {
     if (help) gate.querySelector('.gate-card').appendChild(help);
   }
 
+  const inside = embeddedIn(navigator.userAgent);
+  if (inside) {
+    btn.before(el('p', { class: 'gate-note', dataset: { testid: 'gate-embedded' }, style: { marginBottom: '14px' } },
+      `你正在 ${inside} 裡面開這個網頁，Google 可能不讓你登入。請改用 Safari 或 Chrome 開啟。`,
+      el('button', {
+        type: 'button', class: 'btn', style: { width: '100%', marginTop: '10px' },
+        onclick: async () => { toast(await copyToClipboard(location.href) ? '網址已複製' : `複製不了，請自己輸入 ${location.href}`, 'info'); },
+      }, '複製網址')));
+  }
+
   btn.addEventListener('click', async () => {
     btn.disabled = true;
     err.hidden = true;
@@ -344,15 +354,39 @@ function stopCard(title, ...kids) {
   host.hidden = false;
 }
 
+const stopButton = (testid, text, onclick) => el('button', {
+  type: 'button', class: 'btn', dataset: { testid }, onclick,
+}, text);
+const leaveButton = (text) => stopButton('stop-switch', text, async () => {
+  try { if (await signOutSafely(app.store)) location.reload(); } catch (err) { toast(`登出失敗：${(err && err.message) || err}`, 'alert'); }
+});
+const deleteButton = () => (app.store.account ? stopButton('stop-delete', '刪除全部資料與帳號', () => openDelete({ store: app.store })) : null);
+
+// 登入前的說明只寫重點，這裡是完整版。同意之後才開始問資料、存任何東西。
+function askConsent() {
+  return new Promise((done) => {
+    const go = el('button', {
+      type: 'button', class: 'gate-btn', disabled: true, dataset: { testid: 'consent-go' },
+      onclick: async () => {
+        go.disabled = true;
+        try { done(await app.store.strict.setProfile(consentPatch())); } catch (err) {
+          go.disabled = false;
+          toast(`沒有存進去，請再按一次。${(err && err.message) || err}`, 'alert');
+        }
+      },
+    }, '同意，開始使用');
+    const tick = el('input', { type: 'checkbox', dataset: { testid: 'consent-tick' }, onchange: (ev) => { go.disabled = !ev.target.checked; } });
+    stopCard('使用前請先看完', consentList(),
+      el('label', { class: 'check-row', style: { margin: '18px 0' } }, tick, el('span', null, '我看完了，同意這樣使用我的資料')),
+      go, el('div', { class: 'gate-more' }, leaveButton('不同意，登出'), deleteButton()));
+  });
+}
+
 function showStop() {
   const { user, access, fallbackReason } = app.store;
   const more = el('div', { class: 'gate-more' });
-  const button = (testid, text, onclick) => el('button', {
-    type: 'button', class: 'btn', dataset: { testid }, onclick,
-  }, text);
-  const change = button('stop-switch', '換一個 Google 帳號', async () => {
-    try { await app.store.signOut(); clearAiResults(); location.reload(); } catch (err) { toast(`登出失敗：${(err && err.message) || err}`, 'alert'); }
-  });
+  const button = stopButton;
+  const change = leaveButton('換一個 Google 帳號');
 
   if (access !== 'out') {
     const denied = fallbackReason && fallbackReason.code === 'permission-denied';
@@ -386,7 +420,8 @@ function showStop() {
       download(backupName('json'), JSON.stringify(dump, null, 2), 'application/json');
       toast('已匯出你的完整備份', 'info');
     }));
-  }).catch(() => { /* 讀不到就不放這顆鈕，重新確認時會再試 */ });
+  }).catch(() => { /* 讀不到就不放這顆鈕，重新確認時會再試 */ })
+    .finally(() => { const b = deleteButton(); if (b) more.append(b); });
 }
 
 // 離線時先讓曾經通過的人照常用，連上線再補問一次。
@@ -430,6 +465,13 @@ window.addEventListener('hashchange', () => {
   setScope(uid);   // 之後讀寫這台裝置上的東西都只碰這個帳號的
 
   window.slim = app;
+  // 帳號刪到一半：接著刪完，不問問卷，也不重建任何資料。
+  if (uid && app.store.deleting && app.store.account) {
+    stopCard('帳號還沒刪完', el('p', { class: 'gate-p' }, '上次刪除中途停了。請按「繼續刪除」把剩下的刪完。'),
+      el('button', { type: 'button', class: 'gate-btn', dataset: { testid: 'stop-resume' }, onclick: () => openDelete({ store: app.store, resume: true }) }, '繼續刪除'),
+      el('div', { class: 'gate-more' }, leaveButton('登出')));
+    return;
+  }
   if (!canUse(app.store)) { showStop(); return; }
   // 站長自己，或沒有設定 Firebase 的單機用法。起始食物與舊帳號升級只給這兩種。
   const owner = !uid || app.store.admin;
@@ -460,9 +502,15 @@ window.addEventListener('hashchange', () => {
   }
 
   if (uid && isMinor(app.profile, today())) {
-    stopCard('未滿 18 歲不能使用', el('p', { class: 'gate-p' }, '你填的出生年月未滿 18 歲。填錯的話請聯絡站長。'),
-      el('button', { type: 'button', class: 'gate-btn', dataset: { testid: 'stop-out' }, onclick: async () => { await app.store.signOut(); clearAiResults(); location.reload(); } }, '登出'));
+    stopCard('未滿 18 歲不能使用', el('p', { class: 'gate-p' }, '你填的出生年月未滿 18 歲。填錯的話，可以刪除帳號後重新開始。'),
+      el('div', { class: 'gate-more' }, leaveButton('登出'), deleteButton()));
     return;
+  }
+
+  // 站長自己就是資料的保管人，不用同意自己。
+  if (uid && !owner && !app.profileUnread && needsConsent(app.profile)) {
+    app.profile = await askConsent();
+    document.getElementById('stop').hidden = true;
   }
 
   // 還沒答過問卷的人先問完再進來。讀取失敗時不問，也不寫入任何東西。

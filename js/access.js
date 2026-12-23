@@ -6,7 +6,7 @@
 //   offline  這次查不到，但這個帳號在這台裝置曾經通過 → 照常使用，連線後同步
 //   unknown  這次查不到，也從未通過 → 不說沒被邀請，只說暫時連不上
 
-import { prefixFor } from './scope.js';
+import { prefixFor, deletingKey } from './scope.js';
 import { fbFallback } from './fberrors.js';
 
 const ASK_WAIT_MS = 10000;
@@ -28,8 +28,11 @@ export async function refreshAccess(store, storageArg, waitMs = ASK_WAIT_MS) {
   const mark = (value) => {
     try { if (value) storage.setItem(key, value); else storage.removeItem(key); } catch (err) { /* 無痕模式 */ }
   };
+  // 帳號刪到一半：這台裝置記得，或雲端說有，任一個成立就要接著刪。
+  try { store.deleting = !!storage.getItem(deletingKey(store.user.uid)); } catch (err) { /* 無痕模式 */ }
   try {
     const got = await withLimit(store.checkMembership(), waitMs);
+    store.deleting = store.deleting || !!got.deleting;
     store.access = got.member ? 'member' : 'out';
     store.admin = !!(got.member && got.admin);
     mark(got.member ? (got.admin ? 'admin' : 'member') : null);

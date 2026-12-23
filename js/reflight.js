@@ -22,25 +22,18 @@ function table(g) {
       el('tbody', null, g.rows.map(grid ? gridRow : plainRow))));
 }
 
-export function openRef(name, ctx, opener) {
-  const sheet = refSheet(name, ctx);
-  if (!sheet) return null;
-
+// 共用的對話框。右上角 X、點外面、按 Esc 都能關；canClose 回 false 時（例如正在刪除）先不給關。
+export function openBox({ title, sub, body, opener = document.activeElement, id, onClose, canClose = () => true }) {
   const box = el('div', {
     class: 'ref-box', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'ref-title', tabindex: '-1',
   },
     el('div', { class: 'ref-head' },
-      el('div', null, el('strong', { id: 'ref-title' }, sheet.title), sheet.sub ? el('span', null, sheet.sub) : null),
+      el('div', null, el('strong', { id: 'ref-title' }, title), sub ? el('span', null, sub) : null),
       el('button', {
         type: 'button', class: 'ref-x', 'aria-label': '關閉', dataset: { testid: 'ref-close' }, onclick: () => close(),
       }, '✕')),
-    el('div', { class: 'ref-body' },
-      sheet.groups.map((g) => [
-        el('div', { class: 'ref-group' }, g.title, g.tag ? el('small', null, g.tag) : null), table(g)]),
-      sheet.mine ? el('div', { class: 'ref-mine', dataset: { testid: 'ref-mine' } },
-        sheet.mine.map((s) => (s && s.b ? el('b', { class: 'nw' }, s.b) : s))) : null,
-      el('p', { class: 'ref-note' }, sheet.note)));
-  const root = el('div', { class: 'ref-root', id: 'slim-ref' },
+    el('div', { class: 'ref-body' }, body));
+  const root = el('div', { class: 'ref-root', id: id || 'slim-box' },
     el('div', { class: 'ref-scrim', dataset: { testid: 'ref-scrim' }, onclick: () => close() }), box);
 
   // 掛在 window 的捕獲階段：燈箱開在設定面板上面時，Esc 只關燈箱，不連面板一起關。
@@ -53,24 +46,39 @@ export function openRef(name, ctx, opener) {
     }
     if (ev.key !== 'Tab') return;
     ev.preventDefault();
-    const stops = [...box.querySelectorAll('button, [tabindex="0"]')];
+    const stops = [...box.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex="0"]')];
     const at = stops.indexOf(document.activeElement);
     const step = ev.shiftKey ? -1 : 1;
-    stops[at < 0 ? 0 : (at + step + stops.length) % stops.length].focus();
+    if (stops.length) stops[at < 0 ? 0 : (at + step + stops.length) % stops.length].focus();
   }
   const wasLocked = document.body.style.overflow;
   function close() {
-    if (!root.isConnected) return;
+    if (!root.isConnected || !canClose()) return;
     window.removeEventListener('keydown', onKey, true);
     document.body.style.overflow = wasLocked;
     root.remove();
     if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    if (onClose) onClose();
   }
   window.addEventListener('keydown', onKey, true);
   document.body.style.overflow = 'hidden';
   document.body.appendChild(root);
   box.focus();
   return { close, root };
+}
+
+export function openRef(name, ctx, opener) {
+  const sheet = refSheet(name, ctx);
+  if (!sheet) return null;
+  return openBox({
+    title: sheet.title, sub: sheet.sub, opener, id: 'slim-ref',
+    body: [
+      sheet.groups.map((g) => [
+        el('div', { class: 'ref-group' }, g.title, g.tag ? el('small', null, g.tag) : null), table(g)]),
+      sheet.mine ? el('div', { class: 'ref-mine', dataset: { testid: 'ref-mine' } },
+        sheet.mine.map((s) => (s && s.b ? el('b', { class: 'nw' }, s.b) : s))) : null,
+      el('p', { class: 'ref-note' }, sheet.note)],
+  });
 }
 
 // 欄位旁的「參考」鈕。getCtx 每次按下才問，拿到的是當下填的數字。

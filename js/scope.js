@@ -25,6 +25,19 @@ export function setScope(uid) {
   listeners.forEach((fn) => fn());
 }
 
+// 這個帳號正在刪除。跟雲端的 meta/deletion 是同一件事，網路不通時靠它知道。
+export const deletingKey = (uid) => `${prefixFor(uid)}deleting`;
+
+// 刪除帳號後，把這個帳號留在這台裝置上的東西全部清掉。
+export function forgetDevice(uid, storageArg) {
+  if (!uid) return;
+  const storage = storageArg || globalThis.localStorage;
+  const mine = Array.from({ length: storage.length || 0 }, (_, i) => storage.key(i)).filter((k) => k && k.startsWith(prefixFor(uid)));
+  // 多人版之前的那一份是他認領走的，也是他的資料。
+  if (storage.getItem(CLAIMED) === uid) mine.push(CLAIMED, ...LEGACY_NAMES.map((n) => PREFIX + n));
+  mine.forEach((k) => storage.removeItem(k));
+}
+
 // 把沒有帳號的舊資料複製給這個帳號。已經被別的帳號認領過就不動，這個帳號自己已有的也不蓋。
 export function claimLegacy(uid, storageArg) {
   if (!uid) return false;
