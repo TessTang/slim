@@ -7,8 +7,9 @@ import { el, clear, toast } from './ui.js';
 import { createLocalStore } from './store.js';
 import { checkRestore } from './backup.js';
 import { clearAiResults } from './ai-job.js';
+import { cleanEmail } from './access.js';
 import {
-  FIRESTORE_RULES, RULES_WHERE, RULES_WHY, firestoreGuidance, isQuietReason,
+  FIRESTORE_RULES, RULES_WHERE, RULES_WHY, firestoreGuidance, firestoreErrorText, isQuietReason,
 } from './fberrors.js';
 
 // ---- CSV ----
@@ -74,7 +75,7 @@ export function bodyCsv(metrics) {
 
 // ---- 下載 ----
 
-function download(filename, text, mime) {
+export function download(filename, text, mime) {
   const blob = new Blob([text], { type: `${mime};charset=utf-8` });
   const url = URL.createObjectURL(blob);
   const a = el('a', { href: url, download: filename, style: { display: 'none' } });
@@ -150,6 +151,14 @@ export async function copyToClipboard(text) {
   }
 }
 
+const copyRulesButton = (cls) => el('button', {
+  type: 'button', class: cls, dataset: { testid: 'fb-copy-rules' },
+  onclick: async () => {
+    const ok = await copyToClipboard(FIRESTORE_RULES);
+    toast(ok ? '規則已複製，去主控台貼上並發布' : '複製不了，請直接選取規則全文', ok ? 'info' : 'alert');
+  },
+}, '複製規則');
+
 // 「根本沒放設定檔」與「還沒登入」都是正常狀態，不是故障，這裡一律回 null；
 // 也不要把載不到模組的英文原文丟給她看。
 //
@@ -163,19 +172,20 @@ export function fallbackHelp(reason, opts = {}) {
   const guide = firestoreGuidance(reason.code);
   const box = el('div', { class: 'fb-help', dataset: { testid: 'fb-help' } });
 
+  // 規則、建資料庫這些只有站長做得到，其他人看了只會困惑。
+  const ownerOnly = reason.code === 'permission-denied' || reason.code === 'failed-precondition';
+  if (ownerOnly && !opts.admin) {
+    box.appendChild(el('p', { class: 'fb-help-title', dataset: { testid: 'fb-help-title' } },
+      '資料庫沒有接受這次存取，請聯絡站長。'));
+    return box;
+  }
+
   box.appendChild(el('p', { class: 'fb-help-title', dataset: { testid: 'fb-help-title' } },
-    guide ? guide.title : `同步層沒有接上（${reason.code}），現在先用本機模式。`));
+    guide ? guide.title : `同步層沒有接上（${reason.code}）。`));
 
   if (guide && guide.rules) {
     // 複製鈕永遠在最上面：她最常做的動作是「複製去貼」，不是「讀規則」。
-    box.appendChild(el('div', { class: 'panel-btns' },
-      el('button', {
-        type: 'button', class: 'btn-solid', dataset: { testid: 'fb-copy-rules' },
-        onclick: async () => {
-          const ok = await copyToClipboard(FIRESTORE_RULES);
-          toast(ok ? '規則已複製，去主控台貼上並發布' : '複製不了，請直接選取規則全文', ok ? 'info' : 'alert');
-        },
-      }, '複製規則')));
+    box.appendChild(el('div', { class: 'panel-btns' }, copyRulesButton('btn-solid')));
     box.appendChild(el('p', { class: 'panel-note is-mute' }, `貼在哪：${RULES_WHERE}`));
 
     // 規則全文有八行，攤開在手機頂部的橫幅上會吃掉半個螢幕，
@@ -208,6 +218,8 @@ const AUTH_HINTS = {
     '登入視窗被關掉了，已自動改用整頁跳轉。請再按一次「登入 Google」。',
   'auth/unauthorized-domain':
     '這個網域不在 Firebase 的授權清單裡。到 Firebase 主控台 Authentication → Settings → Authorized domains 把它加進去；本機請用 localhost，不要用 127.0.0.1。',
+  // 站長關閉新帳號註冊之後，陌生帳號會撞到這個。
+  'auth/admin-restricted-operation': '您需要先取得同意才能使用。請聯絡站長。',
   'auth/operation-not-allowed':
     'Google 登入方式還沒啟用。到 Firebase 主控台 Authentication → Sign-in method 把 Google 開起來。',
 };
@@ -273,8 +285,7 @@ export function openPanel(ctx) {
         class: 'mono panel-uid', dataset: { testid: 'panel-uid' },
       }, uid),
       el('p', { class: 'panel-note' },
-        '安全規則用不到它（規則直接拿路徑上的 uid 比對登入者）。這串是你在 Firestore 裡的資料夾名稱，'
-        + '要去主控台翻自己的資料時會用到。'),
+        '這是你在資料庫裡的資料夾名稱。站長第一次設定管理者時會用到。'),
       el('div', { class: 'panel-btns' },
         el('button', {
           type: 'button', class: 'btn', dataset: { testid: 'panel-copy-uid' },
@@ -296,15 +307,14 @@ export function openPanel(ctx) {
       note = '現在存在這台裝置的瀏覽器裡。要跨手機與電腦同步，照 README 第 2 節放一份 firebase-config.js，再回來登入。';
     } else if (!user) {
       note = `設定檔讀到了（專案 ${store.projectId || '未知'}），還沒登入。按下面的按鈕登入。`;
-    } else if (!synced) {
-      // 登入成功但同步層沒接上。下面那塊 fallbackHelp 會講清楚是哪一關、怎麼過。
-      note = `已經用 ${who} 登入了，但同步層沒有接上，所以現在寫在這台裝置裡。資料沒有掉，照下面做就會接上。`;
+    } else if (store.access === 'offline') {
+      note = '現在連不上資料庫。照常可以記錄，先存在這台裝置，連線後會自動同步。';
     } else {
       note = '資料存在 Firestore，離線也能輸入，連線後自動同步。';
     }
 
     return sec('模式與登入', note,
-      line('模式', synced ? 'Firestore 同步' : '本機資料'),
+      line('模式', !synced ? '本機資料' : store.access === 'offline' ? '離線' : 'Firestore 同步'),
       line('登入狀態', who || '未登入'),
       el('div', { class: 'panel-btns' },
         el('button', {
@@ -337,7 +347,7 @@ export function openPanel(ctx) {
           },
         }, '登出')),
       user ? uidBlock(user.uid) : null,
-      fallbackHelp(store.fallbackReason),
+      fallbackHelp(store.fallbackReason, { admin: store.admin }),
       !configured
         ? el('p', { class: 'panel-note is-mute' }, '還沒放設定檔，所以沒有帳號可以登入，登入與登出都停用。')
         : null);
@@ -440,8 +450,12 @@ export function openPanel(ctx) {
   let uploadPending = null;
 
   async function readLocalDump() {
-    const localStore = createLocalStore(null, store.user && store.user.uid);
-    return localStore.exportAll();
+    const dump = await createLocalStore(null, store.user && store.user.uid).exportAll();
+    // 這台裝置上沒設過的目標是空白，不可以拿空白蓋掉雲端已經設好的。
+    const set = Object.entries(dump.profile).filter(([k, v]) => v !== null && k !== 'dayRolloverHour' && k !== 'updatedAt');
+    if (set.length) dump.profile = Object.fromEntries(set);
+    else delete dump.profile;
+    return dump;
   }
 
   function uploadSection() {
@@ -528,6 +542,74 @@ export function openPanel(ctx) {
       toast(`沒有匯出，也沒有產生檔案。${(err && err.message) || err}`, 'alert');
     }
     btn.disabled = false;
+  }
+
+  // ---- 成員名單（只有管理者看得到）----
+  let members = null;      // null＝還沒讀到
+  let membersError = '';
+  let newMember = '';
+  let removing = null;     // 等待確認移除的那一個
+  async function loadMembers() {
+    try { members = await store.members.list(); membersError = ''; } catch (err) {
+      membersError = `名單讀不到。${firestoreErrorText(err)}`;
+    }
+    render();
+  }
+  async function changeMembers(btn, action, done) {
+    if (navigator.onLine === false) { toast('現在離線，名單沒有改。', 'alert'); return; }
+    btn.disabled = true;
+    try {
+      await action();
+      removing = null;
+      await loadMembers();     // 重新讀一次，畫面上的名單就是資料庫裡真的有的
+      toast(done, 'info');
+    } catch (err) {
+      btn.disabled = false;
+      toast(`名單沒有改。${firestoreErrorText(err)}`, 'alert');
+    }
+  }
+  function membersSection() {
+    if (!store.admin || !store.members) return null;
+    const mine = String((store.user && store.user.email) || '').toLowerCase();
+    const add = (btn) => {
+      const email = cleanEmail(newMember);
+      if (!email) { toast('這不像一個 Email，再看一次。', 'alert'); return; }
+      if (members && members.some((m) => m.email === email)) { toast(`${email} 已經在名單裡`, 'info'); return; }
+      changeMembers(btn, () => store.members.add(email).then(() => { newMember = ''; }), `已加入 ${email}，請他重新整理`);
+    };
+    return sec('成員名單', '名單裡的 Google 帳號才能使用。加入後請他重新整理就能進來。',
+      el('div', { class: 'panel-btns' },
+        el('span', { class: 'panel-input is-wide' }, el('input', {
+          type: 'email', placeholder: '對方的 Gmail', autocomplete: 'off', 'aria-label': '對方的 Gmail',
+          value: newMember, dataset: { testid: 'member-email' },
+          oninput: (ev) => { newMember = ev.target.value; },
+        })),
+        el('button', {
+          type: 'button', class: 'btn-solid', dataset: { testid: 'member-add' }, onclick: (ev) => add(ev.target),
+        }, '加入')),
+      membersError ? el('p', { class: 'panel-note', style: { color: 'var(--alert-ink)' } }, membersError) : null,
+      members === null && !membersError ? el('p', { class: 'panel-note is-mute' }, '讀取中') : null,
+      ...(members || []).map((m) => el('div', { class: 'member-row', dataset: { testid: 'member-row' } },
+        el('span', { class: 'mono' }, m.email),
+        m.email === mine ? el('span', { class: 'panel-note is-mute' }, '你自己')
+          : el('button', {
+            type: 'button', class: 'btn', onclick: () => { removing = m.email; render(); },
+          }, '移除'))),
+      removing ? el('div', { class: 'panel-confirm', dataset: { testid: 'member-confirm' } },
+        el('strong', null, `移除 ${removing}？`),
+        el('p', { class: 'panel-note' }, '他之後不能再記錄，也看不到一般畫面。登入後仍然可以匯出自己的資料。'),
+        el('div', { class: 'panel-btns' },
+          el('button', {
+            type: 'button', class: 'btn-solid', dataset: { testid: 'member-remove-go' },
+            onclick: (ev) => { const email = removing; changeMembers(ev.target, () => store.members.remove(email), `已移除 ${email}`); },
+          }, '確認移除'),
+          el('button', { type: 'button', class: 'btn', onclick: () => { removing = null; render(); } }, '取消'))) : null,
+      el('details', { class: 'fb-fold' },
+        el('summary', null, '資料庫規則（貼到 Firebase 主控台用）'),
+        el('p', { class: 'panel-note is-mute' }, `貼在哪：${RULES_WHERE}`),
+        el('p', { class: 'panel-note is-mute' }, RULES_WHY),
+        el('div', { class: 'panel-btns' }, copyRulesButton('btn')),
+        el('pre', { class: 'fb-rules mono' }, FIRESTORE_RULES)));
   }
 
   function backupSection() {
@@ -638,6 +720,7 @@ export function openPanel(ctx) {
         }, '關閉')),
       el('div', { class: 'panel-body' },
         modeSection(),
+        membersSection(),
         uploadSection(),
         backupSection(),
         goalsSection())));
@@ -645,6 +728,7 @@ export function openPanel(ctx) {
 
   render();
   document.body.appendChild(root);
+  if (store.admin && store.members) loadMembers();
   const first = root.querySelector('.panel-x');
   if (first) first.focus({ preventScroll: true });
   return close;

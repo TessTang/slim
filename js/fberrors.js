@@ -9,35 +9,58 @@
 //   js/firebase.js 執行期間的讀寫失敗，用一行中文 toast
 //   js/panel.js    面板與頂部橫幅的長版說明、規則全文、複製鈕
 
-// 貼進 Firebase 主控台的規則全文。README 第 3 節與面板顯示的都是這一份常數，
-// 一字不改：資料路徑本來就是 users/{uid}/...，規則直接拿路徑上的 uid 比對登入者，
-// 一次就設到最嚴，不需要先知道自己的 uid。
+// 貼進 Firebase 主控台的規則全文，唯一來源。面板的「複製規則」用這一份，README 第 3 節照抄（測試會比對）。
+// 用模擬器測過六種身分對自己與別人的資料的讀寫刪；改了要重測。
 export const FIRESTORE_RULES = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function myEmail() { return request.auth.token.email.lower(); }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function invited() {
+      return signedIn() && exists(/databases/$(database)/documents/allowlist/$(myEmail()));
+    }
+    match /admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+    }
+    match /allowlist/{email} {
+      allow get: if signedIn() && (email == myEmail() || isAdmin());
+      allow list, create, update: if isAdmin();
+      allow delete: if isAdmin() && email != myEmail();
+    }
     match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if invited() && request.auth.uid == uid;
+    }
+    match /users/{uid}/meta/deletion {
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['startedAt'])
+        && request.resource.data.startedAt is timestamp;
     }
   }
 }`;
 
 export const RULES_WHERE = 'Firebase Console → Firestore Database → 規則（Rules）→ 貼上 → 發布';
 
-export const RULES_WHY = '資料路徑是 users/你的uid/...，規則拿路徑上的 uid 跟登入者比對，'
-  + '所以別人就算拿到設定檔，登入自己的帳號也只碰得到他自己那一支。';
+export const RULES_WHY = '只有名單裡的人能新增與修改，而且只碰得到自己那一支資料。'
+  + '讀取與刪除不看名單，所以被移除的人仍然拿得回、刪得掉自己的資料。';
 
 // 一行版：toast 用。看得懂、不必往下捲。
 const ONE_LINER = {
-  'permission-denied': 'Firestore 的安全規則擋住了這次存取。先用本機模式，設好規則重新整理就會接上。',
+  'permission-denied': '資料庫的安全規則擋住了這次存取，沒有讀到也沒有存進去。請聯絡站長，確認你還在成員名單裡。',
   unauthenticated: '登入狀態過期了，Firestore 不收這次存取。重新登入一次就會接上。',
   unavailable: '連不到 Firestore，可能是離線或網路被擋。先存在這台裝置，連上之後再同步。',
-  'failed-precondition': 'Firestore 資料庫還沒建立好，所以存取不了。先用本機模式。',
+  'failed-precondition': 'Firestore 資料庫還沒建立好，所以存取不了。請聯絡站長。',
 };
 
 // 長版：面板與橫幅用。title 是一句中文，steps 是照著做就會好的步驟。
 const GUIDANCE = {
   'permission-denied': {
-    title: 'Firestore 的安全規則還沒設，所以讀不到你的資料。現在先用本機模式，設好規則重新整理就會接上。',
+    title: 'Firestore 的安全規則擋住了存取。可能是規則還沒發布，設好之後重新整理就會接上。',
     rules: true,
     steps: [RULES_WHERE],
   },
@@ -47,7 +70,7 @@ const GUIDANCE = {
     steps: ['在這個面板按一次「登出」，再按「登入 Google」。'],
   },
   unavailable: {
-    title: '連不到 Firestore，可能是離線，也可能是網路把它擋掉了。現在先用本機模式，連上線重新整理就會接上。',
+    title: '連不到 Firestore，可能是離線，也可能是網路把它擋掉了。連上線之後重新整理就會接上。',
     rules: false,
     steps: ['確認網路通了，再重新整理這個頁面。'],
   },

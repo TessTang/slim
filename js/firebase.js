@@ -8,8 +8,8 @@
 //   createFirestoreStore() 收一個已經確認登入的 handle，自己不觸發任何登入
 //   signOutOf()          登出。退回本機模式但人還在登入狀態時也要登得出來
 //
-// 回傳的 store 多兩個契約以外的東西，兩個都是為了「Firebase 掛掉不可以弄死 App」：
-//   store.probe()        開機時先讀一次 profile/me，讀不到就讓 store.js 退回本機
+// 回傳的 store 多幾個契約以外的東西：
+//   store.checkMembership()、store.members  名單（見 access.js）
 //   每個方法都被 guard() 包過：執行期間失敗 → 一行中文 toast ＋ 回一個安全的值，
 //                            畫面照常重繪、她剛打的東西留在畫面上
 
@@ -123,6 +123,8 @@ export async function probeAuth(config) {
 export async function interactiveSignIn(handle) {
   const { sdk, auth } = handle;
   const provider = new sdk.auth.GoogleAuthProvider();
+  // 每次都讓人選帳號，不然「換一個 Google 帳號」會直接登回原本那個。
+  provider.setCustomParameters({ prompt: 'select_account' });
   try {
     const result = await sdk.auth.signInWithPopup(auth, provider);
     return result.user || null;
@@ -201,6 +203,7 @@ export async function createFirestoreStore(handle) {
     return Promise.race([ack, queued]);
   };
 
+  const myEmail = String(user.email || '').toLowerCase();
   const root = `users/${user.uid}`;
   const docRef = (...segs) => F.doc(db, root, ...segs);
   const colRef = (name) => F.collection(db, root, name);
@@ -368,12 +371,24 @@ export async function createFirestoreStore(handle) {
     configured: true,
     user: { uid: user.uid, email: user.email || '', displayName: user.displayName || '' },
 
-    // 開機時 store.js 會呼叫這一支，而且**不**被 guard 包住：
-    // 它就是要把第一次讀取的失敗往上拋，好讓 store.js 退回本機模式。
-    // 讀 profile/me 是最小的探測：一次 getDoc，不寫任何東西。
-    async probe() {
-      await F.getDoc(docRef('profile', 'me'));
-      return true;
+    // 問這個帳號在不在名單。失敗直接往上拋，由 access.js 分辨「不在名單」與「問不到」。
+    // 一定要問伺服器：離線快取可能是舊的，拿它說「你沒被邀請」會冤枉人。
+    async checkMembership() {
+      const [member, admin] = await allOrFirstError([
+        () => F.getDocFromServer(F.doc(db, 'allowlist', myEmail)),
+        () => F.getDocFromServer(F.doc(db, 'admins', user.uid)),
+      ]);
+      return { member: member.exists(), admin: admin.exists() };
+    },
+
+    // 成員名單，只有管理者用得到。名單是「誰能進來」，所以每一步都等伺服器回覆才算數。
+    members: {
+      async list() {
+        const snap = await F.getDocsFromServer(F.collection(db, 'allowlist'));
+        return snap.docs.map((d) => ({ email: d.id, ...d.data() })).sort((a, b) => a.email.localeCompare(b.email));
+      },
+      add: (email) => F.setDoc(F.doc(db, 'allowlist', email), { addedAt: nowIso() }),
+      remove: (email) => F.deleteDoc(F.doc(db, 'allowlist', email)),
     },
 
     async signIn() { return store.user; },

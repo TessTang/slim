@@ -57,11 +57,18 @@ cp firebase-config.example.js firebase-config.js
 
 ---
 
-## 3. 把 Firestore 規則鎖死在你一個人身上
+## 3. 名單與 Firestore 規則：誰能進來、誰看得到什麼
 
-**一步就好。** 以前這一節叫你分三步走（先放寬成只要求登入、登入拿 uid、再把 uid 硬寫進規則），
-那是多繞的：資料路徑本來就是 `users/{uid}/...`，規則可以直接拿**路徑上的那個 uid** 跟登入者比對，
-一次就設到最嚴，不需要先知道自己的 uid。
+任何 Google 帳號都能登入，但只有名單裡的人能使用，而且每個人只碰得到自己的資料。
+
+**順序不能反，反了會把你自己鎖在外面。** 先建名單，再發布規則：
+
+1. 登入 Slim，在「資料與設定」面板複製**你的 uid**。
+2. Firebase 主控台進 **Firestore Database → 資料**，建兩個集合：
+   - `allowlist`：文件 ID 填**你的 Gmail，全部小寫**，欄位隨便放一個（例如 `addedAt`，字串）。
+   - `admins`：文件 ID 填**你的 uid**，欄位同樣隨便放一個。這個集合 App 改不了，只能在主控台建。
+3. 把目前的規則全文另存一份，發布後有問題才貼得回去。
+4. 發布下面這份規則。
 
 Firebase 主控台進 **Firestore Database → 規則（Rules）**，整段換成這份，按**發布**：
 
@@ -69,38 +76,55 @@ Firebase 主控台進 **Firestore Database → 規則（Rules）**，整段換�
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function myEmail() { return request.auth.token.email.lower(); }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function invited() {
+      return signedIn() && exists(/databases/$(database)/documents/allowlist/$(myEmail()));
+    }
+    match /admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+    }
+    match /allowlist/{email} {
+      allow get: if signedIn() && (email == myEmail() || isAdmin());
+      allow list, create, update: if isAdmin();
+      allow delete: if isAdmin() && email != myEmail();
+    }
     match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if invited() && request.auth.uid == uid;
+    }
+    match /users/{uid}/meta/deletion {
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['startedAt'])
+        && request.resource.data.startedAt is timestamp;
     }
   }
 }
 ```
 
-**這段在做什麼。** `match /users/{uid}/...` 把路徑第二段抓進變數 `uid`，
-`request.auth.uid == uid` 要求「你登入的身分」等於「你要碰的那個資料夾名稱」。
-所以每個人只碰得到自己那一支：
+**這段在做什麼。**
 
-- 別人拿到你的 `firebaseConfig`（它本來就公開在網頁原始碼裡），用他自己的 Google 帳號登入，
-  只碰得到 `users/{他的uid}`，你的那一支讀不到也寫不到。
-- 沒登入的人 `request.auth` 是 null，第一個條件就擋掉，一筆都碰不到。
-- 連你自己都不能寫到別人的路徑底下，因為條件是對稱的。
+- `users/{uid}/...` 只有本人碰得到。新增與修改還要在名單內；讀取與刪除不用，
+  所以被移除的人仍然拿得回、刪得掉自己的資料。
+- `allowlist` 只有管理者能看全部、能加人與移除，其他人只能查自己在不在上面。管理者不能移除自己。
+- `admins` 誰都不能從 App 改。
+- 沒登入或 Email 沒驗證的人什麼都碰不到。
 
-**還要不要把自己的 uid 寫進規則？不要。** 寫死 uid 只多擋一件事：
-別人登入後在他自己的 `users/{他的uid}` 下面寫東西、消耗你的免費額度。
-代價是規則裡多一個你得手動維護的字串，換裝置、換帳號都要回來改，
-而且寫錯的話你自己什麼都讀不到——第一版 README 就是這樣把人卡住的。
-一個人用的 App，這筆交換划不來。
+之後要加人，在 App 的「資料與設定 → 成員名單」輸入對方的 Gmail 就好，不必再進主控台。
 
-**規則沒設會怎樣。** Firestore 新專案的預設規則是全部拒絕，所以你會在 Slim 的畫面頂端
-看到一條紅色橫幅，上面直接印著上面這段規則與一顆**複製規則**按鈕，貼上發布、重新整理就接上了。
-這段期間 App **照常完整可用**，資料暫時寫在這台裝置裡（右上角會顯示「本機資料」）。
-規則設好之後，面板裡的**把這台裝置的本機資料上傳到雲端**可以把這段期間輸入的東西搬上去。
+**規則或名單有問題會怎樣。** 不在名單的人會停在「您需要先取得同意才能使用」。
+查不到名單時（離線、規則沒發布），在這台裝置通過過的人照常使用，右上角顯示「離線」，連線後同步；
+從未通過的人會看到「暫時連不上」。管理者會另外看到一條橫幅，上面有**複製規則**按鈕。
 
 ### 你的 uid 在哪裡
 
 登入之後，右上角狀態籤打開的「資料與設定」面板會顯示**你的 uid** 與一顆**複製 uid**。
-**安全規則用不到它**（上面那份規則直接拿路徑上的 uid 比對），
-它是你在 Firestore 裡的資料夾名稱：要去主控台 `users/` 底下翻自己的原始資料時用得上。
+它是你在 Firestore 裡的資料夾名稱，建立 `admins` 那份文件時要填它。
 
 登入前請先確認第 2 節第 4 步做了：**Authentication → Sign-in method 裡的 Google 必須是啟用狀態**，
 沒開的話按下去只會失敗。登入失敗時面板會用中文告訴你下一步，照著做就行。
@@ -112,7 +136,7 @@ service cloud.firestore {
 | `auth/popup-blocked` | 彈窗被瀏覽器擋了。App 會自動改用整頁跳轉，再按一次「登入 Google」就好 |
 | `auth/unauthorized-domain` | 這個網域不在授權清單裡。進 **Authentication → Settings → 已授權網域（Authorized domains）** 把它加進去。本機用 `localhost`；`127.0.0.1` 不一定在預設清單裡，要用就得自己加 |
 | `auth/operation-not-allowed` | Google 這個登入方式還沒啟用。進 **Authentication → Sign-in method** 把 Google 開起來 |
-| `permission-denied`（畫面上寫「安全規則還沒設」） | 就是上面這一節。把那段規則貼進 **Firestore Database → 規則** 並發布，重新整理 |
+| `permission-denied` | 就是上面這一節。確認名單裡有這個帳號，而且規則已經發布，再重新整理 |
 | `failed-precondition` | Firestore 資料庫還沒建立。回第 2 節第 3 步把它建起來，位置選 `asia-east1` |
 
 ---

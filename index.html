@@ -54,6 +54,8 @@ addEventListener('DOMContentLoaded', function () {
   </div>
 </div>
 
+<div id="stop" class="gate" hidden></div>
+
 <div id="app" hidden>
   <header class="topbar">
     <div class="topbar-brand"><strong>Slim</strong><span>雙軌紀錄</span></div>
@@ -73,7 +75,11 @@ import { DEFAULT_PROFILE } from './js/schema.js';
 import { legacyPatch, isOldAccount } from './js/migrate.js';
 import { setScope, claimLegacy } from './js/scope.js';
 import { el, clear, toast } from './js/ui.js';
-import { openPanel, fallbackHelp } from './js/panel.js';
+import {
+  openPanel, fallbackHelp, authErrorText, copyToClipboard, download, backupName,
+} from './js/panel.js';
+import { canUse, refreshAccess } from './js/access.js';
+import { clearAiResults } from './js/ai-job.js';
 
 const SCREENS = [
   { id: 'today', label: '今日', module: './js/screens/today.js' },
@@ -200,7 +206,7 @@ function renderMode() {
     title: '資料與設定：備份、登入、目標',
     onclick: openDataPanel,
   },
-    el('span', { class: 'm-1' }, local ? '本機資料' : '已同步', el('span', { class: 'm-arrow' }, '›')),
+    el('span', { class: 'm-1' }, local ? '本機資料' : app.store.access === 'offline' ? '離線' : '已同步', el('span', { class: 'm-arrow' }, '›')),
     // 2026-12-08 Tess：信箱不要顯示在頁首（而且它很長，會把整條頁首撐出螢幕）。
     // 登入的是誰在「資料與設定」面板裡看得到。
     el('span', { class: 'm-2' },
@@ -278,7 +284,9 @@ async function mountScreen() {
 function renderBanner() {
   clear(bannerHost);
   if (!app.store) return;
-  const help = fallbackHelp(app.store.fallbackReason, { collapsed: true });
+  const reason = app.store.fallbackReason;
+  if (reason && reason.code === 'unavailable') return;   // 單純離線：右上角已經寫「離線」
+  const help = fallbackHelp(reason, { collapsed: true, admin: app.store.admin });
   if (!help) return;
   bannerHost.appendChild(el('div', { class: 'fb-banner', dataset: { testid: 'fb-banner' } },
     el('div', { class: 'fb-banner-head' },
@@ -316,10 +324,75 @@ function showGate() {
     } catch (e) {
       btn.disabled = false;
       err.hidden = false;
-      err.textContent = '登入沒有成功：' + ((e && e.message) || e);
+      err.textContent = authErrorText(e);
     }
   });
 }
+
+// 登入了但不能用：不在名單，或還沒確認過就連不上。這時候一筆都不讀寫、不種起始資料。
+function stopCard(title, ...kids) {
+  const host = document.getElementById('stop');
+  clear(host);
+  host.appendChild(el('div', { class: 'gate-card' },
+    el('div', { class: 'gate-brand' }, el('strong', null, 'Slim'), el('span', null, '雙軌紀錄')),
+    el('h1', { class: 'gate-h', style: { fontSize: 'var(--fs-h2)' } }, title), ...kids));
+  document.getElementById('app').hidden = true;
+  host.hidden = false;
+}
+
+function showStop() {
+  const { user, access, fallbackReason } = app.store;
+  const more = el('div', { class: 'gate-more' });
+  const button = (testid, text, onclick) => el('button', {
+    type: 'button', class: 'btn', dataset: { testid }, onclick,
+  }, text);
+  const change = button('stop-switch', '換一個 Google 帳號', async () => {
+    try { await app.store.signOut(); clearAiResults(); location.reload(); } catch (err) { toast(`登出失敗：${(err && err.message) || err}`, 'alert'); }
+  });
+
+  if (access !== 'out') {
+    const denied = fallbackReason && fallbackReason.code === 'permission-denied';
+    more.append(change);
+    stopCard('暫時連不上',
+      el('p', { class: 'gate-p' }, denied ? '資料庫沒有回答這個帳號能不能使用，請聯絡站長。'
+        : '還沒辦法確認這個帳號能不能使用。請確認網路，再試一次。'),
+      el('p', { class: 'mono gate-who' }, user.email),
+      el('button', { type: 'button', class: 'gate-btn', dataset: { testid: 'stop-retry' }, onclick: () => location.reload() }, '再試一次'),
+      more);
+    return;
+  }
+
+  more.append(button('stop-retry', '已經取得同意，重新確認', () => location.reload()), change);
+  stopCard('您需要先取得同意才能使用',
+    el('p', { class: 'gate-p' }, '把下面這個帳號傳給站長，請他把你加入名單。'),
+    el('p', { class: 'mono gate-who', dataset: { testid: 'stop-email' } }, user.email),
+    el('button', {
+      type: 'button', class: 'gate-btn', dataset: { testid: 'stop-copy' },
+      onclick: async () => {
+        const ok = await copyToClipboard(user.email);
+        toast(ok ? '帳號已複製' : '複製不了，請直接選取上面的帳號', ok ? 'info' : 'alert');
+      },
+    }, '複製帳號'),
+    more);
+
+  // 以前用過、後來被移除的人：資料還是他的，拿得回去。
+  app.store.strict.exportAll().then((dump) => {
+    if (!dump.foods.length && !dump.days.length && !dump.metrics.length) return;
+    more.append(button('stop-export', '匯出我的資料', () => {
+      download(backupName('json'), JSON.stringify(dump, null, 2), 'application/json');
+      toast('已匯出你的完整備份', 'info');
+    }));
+  }).catch(() => { /* 讀不到就不放這顆鈕，重新確認時會再試 */ });
+}
+
+// 離線時先讓曾經通過的人照常用，連上線再補問一次。
+window.addEventListener('online', async () => {
+  if (!app.store || app.store.access !== 'offline') return;
+  await refreshAccess(app.store);
+  if (!canUse(app.store)) { location.reload(); return; }
+  renderMode();
+  renderBanner();
+});
 
 window.addEventListener('hashchange', () => {
   app.screenId = readHash();
@@ -331,6 +404,8 @@ window.addEventListener('hashchange', () => {
 // 於是同步層的任何一個失敗都讓五個畫面一起消失、連設定面板都打不開。
 // 現在每一步各自兜底，最壞的情況是本機模式加一條橫幅。
 (async function boot() {
+  // 名單還沒問到之前不閃出使用頁面。很快就好的話不必顯示。
+  const waiting = setTimeout(() => stopCard('確認中', el('p', { class: 'gate-p' }, '正在確認你的帳號。')), 500);
   try {
     app.store = await createStore();
   } catch (err) {
@@ -343,8 +418,16 @@ window.addEventListener('hashchange', () => {
     };
   }
 
+  clearTimeout(waiting);
+  document.getElementById('stop').hidden = true;
+
   const uid = (app.store.user && app.store.user.uid) || '';
   setScope(uid);   // 之後讀寫這台裝置上的東西都只碰這個帳號的
+
+  window.slim = app;
+  if (!canUse(app.store)) { showStop(); return; }
+  // 站長自己，或沒有設定 Firebase 的單機用法。起始食物與舊帳號升級只給這兩種。
+  const owner = !uid || app.store.admin;
 
   try {
     app.profile = await app.store.strict.getProfile();
@@ -354,10 +437,10 @@ window.addEventListener('hashchange', () => {
     toast('讀不到你的目標，畫面上的目標先不要當真。' + ((err && err.message) || err), 'alert');
   }
 
-  if (uid && !app.profileUnread && isOldAccount(app.profile)) claimLegacy(uid);
+  if (uid && owner && !app.profileUnread && isOldAccount(app.profile)) claimLegacy(uid);
 
   // 多人版之前的帳號：把原本由程式預設值頂著的幾項寫進帳號，畫面上的數字不變。
-  const legacy = app.profileUnread ? null : legacyPatch(app.profile, new Date().toISOString());
+  const legacy = app.profileUnread || !owner ? null : legacyPatch(app.profile, new Date().toISOString());
   if (legacy) {
     app.profile = { ...app.profile, ...legacy };
     try { await app.store.strict.setProfile(legacy); } catch (err) { /* 下次開啟再補，這次畫面已經是對的 */ }
@@ -382,7 +465,7 @@ window.addEventListener('hashchange', () => {
   await mountScreen();
 
   try {
-    const seeded = await seedIfEmpty(app.store);
+    const seeded = owner ? await seedIfEmpty(app.store) : {};
     if (seeded.foods || seeded.metrics) {
       toast(`已建立起始資料：食物 ${seeded.foods} 筆、量測 ${seeded.metrics} 筆`);
       await mountScreen();

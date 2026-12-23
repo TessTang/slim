@@ -13,6 +13,7 @@ import {
 } from './schema.js';
 import { fbFallback } from './fberrors.js';
 import { prefixFor } from './scope.js';
+import { refreshAccess } from './access.js';
 
 const PREFIX = 'slim:';
 
@@ -297,17 +298,21 @@ export async function createStore(options = {}) {
   };
 
   if (who) {
+    // 登入了但不能用的帳號不退回本機模式：那會讓名單外的人照常使用，也會讓紀錄分成兩份。
+    // 能不能用由 access 說，畫面在 index.html 分流。
+    let store;
     try {
-      const store = await fb.createFirestoreStore(handle);
-      // 建得起來不代表讀得到。安全規則是預設的全部拒絕時，store 一切正常，
-      // 第一次 getDoc 才會拋 permission-denied——所以這一行探測是整個修正的核心。
-      await store.probe();
-      store.configured = true;
-      store.projectId = config.projectId;
-      return store;
+      store = await fb.createFirestoreStore(handle);
     } catch (err) {
-      return withSignOut(asConfigured(fbFallback(err), who));
+      store = withSignOut(asConfigured(fbFallback(err), who));
+      store.access = 'unknown';
+      store.admin = false;
+      return store;
     }
+    store.configured = true;
+    store.projectId = config.projectId;
+    await refreshAccess(store, options.storage);
+    return store;
   }
 
   const store = asConfigured(fbFallback(null, 'not-signed-in'));
