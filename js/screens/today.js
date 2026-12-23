@@ -58,24 +58,31 @@ export default {
       return document.scrollingElement || document.documentElement;
     }
 
-    // 填完數字直接去按別的按鈕時，輸入框會先存檔。這時候重畫會把正在按的按鈕換掉，那一下就沒反應，
-    // 所以手指還按著的時候先不重畫，放開之後再補。
+    // 存完要重畫，但重畫會把畫面上的東西整個換掉：手指正按著的按鈕會沒反應，正在打的數字會不見。
+    // 所以這兩種時候先記著，放開手指或離開輸入框之後再補。
     let pressing = false;
+    let typing = false;
     let late = false;
-    const press = () => { pressing = true; };
-    const release = () => {
-      const t = setTimeout(() => { timers.delete(t); pressing = false; if (late) render(); }, 60);
-      timers.add(t);
-    };
+    let waiting = 0;          // 還在存的筆數
+    let lift = null;
+    const renderSaved = () => { if (pressing || typing) late = true; else render(); };
+    const catchUp = () => { if (late && !waiting) renderSaved(); };
+    const press = () => { clearTimeout(lift); pressing = true; };
+    const release = () => { clearTimeout(lift); lift = setTimeout(() => { pressing = false; catchUp(); }, 60); };
+    const isField = (n) => n.matches('textarea, input:not([type="checkbox"]):not([type="radio"])');
+    const onType = (ev) => { if (isField(ev.target)) typing = true; };
+    const onLeave = () => { typing = false; setTimeout(catchUp, 0); };
     window.addEventListener('pointerdown', press, true);
     window.addEventListener('pointerup', release, true);
     window.addEventListener('pointercancel', release, true);
-
-    const renderSaved = () => { if (pressing) late = true; else render(); };
+    container.addEventListener('focusin', onType);
+    container.addEventListener('input', onType);
+    container.addEventListener('focusout', onLeave);
 
     function render() {
       if (!alive) return;
       late = false;
+      typing = false;
       const box = scroller();
       const keep = box ? box.scrollTop : 0;
       clear(container);
@@ -88,6 +95,8 @@ export default {
     // 排成一列：連按兩下「+250」如果同時各讀一次，後寫的會蓋掉先寫的。
     let saving = Promise.resolve();
     function persist(mutate) {
+      typing = false;         // 已經送出去存的，存好就該更新畫面；之後又開始打字會再記起來
+      waiting += 1;
       saving = saving.then(() => persistOne(mutate));
       return saving;
     }
@@ -99,10 +108,12 @@ export default {
         fresh.updatedAt = new Date().toISOString();
         day = await ctx.store.strict.setDay(ctx.date, stampTargets(fresh, ctx.profile));
       } catch (err) {
+        waiting -= 1;
         notSaved(err);
         renderSaved();
         return false;
       }
+      waiting -= 1;
       renderSaved();
       return true;
     }
@@ -167,7 +178,7 @@ export default {
       const stats = weekStats(ctx.profile, days, metrics, ctx.date);
       if (!alive || stats.empty) return;
       recap = { stats, advice: adviceFor(ctx.profile, days, metrics, ctx.date) };
-      render();
+      renderSaved();
     }
 
     // 關掉或照建議改，都算看過這一次。改熱量會重新起算 2 週。
@@ -895,12 +906,14 @@ export default {
       // 直接改總量，手指移開就存。清空等於 0。
       const saveWater = () => {
         const v = Number(input.value.trim());
-        if (!Number.isFinite(v) || v < 0 || v > WATER_MAX) {
+        const now = day.waterMl || 0;   // 打字的時候，前一下 ＋250 可能剛存好
+        // 打了「-」「1e」這種不是數字的，瀏覽器給的是空字串，不能當成清空。
+        if (input.validity.badInput || !Number.isFinite(v) || v < 0 || v > WATER_MAX) {
           toast(`喝水請填 0 到 ${n0(WATER_MAX)} 之間的數字`, 'alert');
-          input.value = String(got);
+          input.value = String(now);
           return;
         }
-        if (Math.round(v) !== got) persist((d) => { d.waterMl = Math.round(v); });
+        if (waiting || Math.round(v) !== now) persist((d) => { d.waterMl = Math.round(v); });
       };
       const input = E('input', {
         type: 'number', inputmode: 'numeric', min: '0', step: '10', value: String(got),
@@ -922,7 +935,8 @@ export default {
           ...WATER_STEPS.map((ml) => E('button', {
             type: 'button',
             dataset: { testid: `water-plus-${ml}` },
-            onclick: () => persist((d) => { d.waterMl = (d.waterMl || 0) + ml; }),
+            // iPhone 按按鈕時輸入框不會自己離開，先讓它把打好的數字存起來。
+            onclick: () => { input.blur(); persist((d) => { d.waterMl = (d.waterMl || 0) + ml; }); },
             style: Object.assign(ghostBtn(), { fontSize: '15px', padding: '11px 0', minHeight: '44px' }),
           }, `＋${ml}`))));
     }
@@ -1027,6 +1041,10 @@ export default {
       window.removeEventListener('pointerdown', press, true);
       window.removeEventListener('pointerup', release, true);
       window.removeEventListener('pointercancel', release, true);
+      container.removeEventListener('focusin', onType);
+      container.removeEventListener('input', onType);
+      container.removeEventListener('focusout', onLeave);
+      clearTimeout(lift);
       timers.forEach((t) => clearTimeout(t));
       timers.clear();
       clear(container);
