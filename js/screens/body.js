@@ -213,7 +213,7 @@ export default {
       state.draftLoading = true;
       state.draft = {};
       state.existing = null;
-      render();
+      renderFields();
       try {
         got = await ctx.store.strict.getMetrics(state.formDate);
       } catch (err) {
@@ -230,6 +230,7 @@ export default {
       });
       state.draft = draft;
       state.existing = existing;
+      renderFields();
     }
 
     function parseDraft() {
@@ -357,6 +358,7 @@ export default {
             inputmode: 'decimal',
             placeholder: '留白不存',
             value: state.draft[f.key] || '',
+            disabled: state.draftLoading,   // 讀取中打的字會被讀回來的蓋掉
             oninput: (e) => { state.draft[f.key] = e.target.value; },
             style: sunkInput({ width: '104px', fontFamily: MONO, fontSize: '15px', textAlign: 'right', padding: '8px 10px' }),
           }),
@@ -366,7 +368,7 @@ export default {
     function machineSelect() {
       const sel = E('select', {
         id: 'sb-f-src',
-        onchange: async (e) => { state.formSource = e.target.value; await loadDraft(); render(); },
+        onchange: (e) => { state.formSource = e.target.value; loadDraft(); },
         style: sunkInput({ fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
       },
         ...['gym', 'home'].map((id) => E('option', { value: id }, SOURCES[id])));
@@ -385,8 +387,25 @@ export default {
         controlEl);
     }
 
+    // 機器與日期不重建，只換下面的欄位：日期是一段一段打的，打到一半把那一格換掉，
+    // 年份會停在 0002 年。
+    let fieldsHost = null;
+    function renderFields() {
+      if (!fieldsHost) return;
+      clear(fieldsHost);
+      fieldsHost.append(...formFields());
+    }
+
+    // 打到一半的日期（例如 0002 年）不可以拿去讀，也不可以拿去存。
+    function pickDate(value) {
+      state.dateBad = !value || value < '2000-01-01' || value > ctx.date;
+      if (state.dateBad) { draftSeq += 1; state.draftLoading = false; renderFields(); return; }
+      state.formDate = value;
+      loadDraft();
+    }
+
     function formBlock() {
-      const fields = (state.formSource === 'gym' ? GYM_FIELDS : HOME_FIELDS).concat(GIRTH_FIELDS);
+      fieldsHost = E('div', {}, ...formFields());
       return E('div', { dataset: { form: '1' }, style: card() },
         E('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '10px' } },
           E('div', { style: { fontSize: '17px', fontWeight: '700', letterSpacing: '1px' } }, '記一次量測'),
@@ -398,9 +417,21 @@ export default {
         formRow('sb-f-src', '機器', machineSelect()),
         formRow('sb-f-date', '日期', E('input', {
           id: 'sb-f-date', type: 'date', max: ctx.date, value: state.formDate,
-          onchange: async (e) => { state.formDate = e.target.value || ctx.date; await loadDraft(); render(); },
+          onchange: (e) => pickDate(e.target.value),
           style: sunkInput({ fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
         })),
+        fieldsHost);
+    }
+
+    function formFields() {
+      if (state.dateBad) {
+        return [E('p', {
+          dataset: { dateBad: '1' },
+          style: { fontSize: '14px', lineHeight: '1.7', color: TK.ink70, margin: '10px 0 0' },
+        }, '日期還沒選好。請選 ' + ctx.date + ' 或更早的日期。')];
+      }
+      const fields = (state.formSource === 'gym' ? GYM_FIELDS : HOME_FIELDS).concat(GIRTH_FIELDS);
+      return [
         ...fields.map(field),
         E('p', { style: { fontSize: '13px', lineHeight: '1.7', color: TK.ink70, margin: '10px 0 0' } },
           '留白的欄位不會寫入（存成 null），不會變成 0。日期可以往前選，補記過去的量測。'),
@@ -412,10 +443,10 @@ export default {
             '讀不到 ' + state.formDate + ' 原本的紀錄，所以先不能存，免得把它蓋掉。' + state.draftError,
             E('button', {
               type: 'button', dataset: { draftRetry: '1' },
-              onclick: async () => { await loadDraft(); render(); },
+              onclick: () => loadDraft(),
               style: ghostBtn({ marginTop: '8px' }),
             }, '再讀一次'))
-          : null,
+          : '',
         E('div', { style: { marginTop: '16px' } },
           E('button', {
             type: 'button',
@@ -438,7 +469,8 @@ export default {
               toast('已存入 ' + SOURCES[state.formSource] + ' ' + state.formDate, 'ok');
             },
             style: solidBtn(),
-          }, state.draftLoading ? '讀取中' : '存檔')));
+          }, state.draftLoading ? '讀取中' : '存檔')),
+      ];
     }
 
     function verdictText(metric) {
@@ -497,12 +529,13 @@ export default {
           E('button', {
             type: 'button',
             dataset: { openForm: '1' },
-            onclick: async () => {
+            onclick: () => {
               state.formOpen = true;
               state.formSource = state.source;
               state.formDate = ctx.date;
-              await loadDraft();
+              state.dateBad = false;
               render();
+              loadDraft();
             },
             style: solidBtn(),
           }, '記一次量測'),

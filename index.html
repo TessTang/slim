@@ -178,6 +178,7 @@ function openDataPanel() {
     },
     onImported: (profile) => {
       app.profile = profile;
+      app.profileUnread = false;
       renderChrome();
       mountScreen();
     },
@@ -262,7 +263,10 @@ async function mountScreen() {
   } catch (err) {
     console.error('畫面載入失敗', err);
     clear(screenHost);
-    screenHost.appendChild(placeholder(screen, `mount 失敗：${(err && err.message) || err}`));
+    screenHost.appendChild(el('div', { class: 'placeholder', dataset: { testid: 'screen-failed' } },
+      el('strong', null, `${screen.label}：資料讀不出來`),
+      el('p', null, String((err && err.message) || err)),
+      el('button', { type: 'button', class: 'btn', onclick: () => mountScreen() }, '再試一次')));
   }
 }
 
@@ -342,6 +346,7 @@ window.addEventListener('hashchange', () => {
   } catch (err) {
     app.profile = { ...DEFAULT_PROFILE };
     app.profileUnread = true;   // 設定面板看到這個就不給存，免得用預設值蓋掉目標
+    toast('讀不到你的目標，畫面上的目標先不要當真。' + ((err && err.message) || err), 'alert');
   }
 
   // 登入閘門。沒登入就停在這裡，底下的畫面一個都不掛。
