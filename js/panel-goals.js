@@ -83,6 +83,13 @@ export function screenImport(incoming, current, metrics, today) {
   const out = { ...incoming };
   const dropped = [];
   for (const k of CONSENT_KEYS) delete out[k];   // 同意是這個帳號自己按的，不從檔案帶進來
+  // 機器和自訂部位的清單依代號合併：舊備份裡沒有的那幾台，名稱留著，紀錄才叫得出名字。
+  for (const k of ['machines', 'customGirths']) {
+    if (!(k in out)) continue;
+    const now = Array.isArray(current && current[k]) ? current[k] : [];
+    if (!Array.isArray(out[k])) { if (now.length) delete out[k]; continue; }
+    out[k] = out[k].concat(now.filter((x) => x && !out[k].some((y) => y && y.id === x.id)));
+  }
   // 一次只拿掉一欄再重新檢查：熱量 300 會讓蛋白質看起來也超標，但蛋白質本身沒有錯。
   for (;;) {
     const merged = { ...current, ...out };
