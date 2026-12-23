@@ -405,6 +405,7 @@ export async function createFirestoreStore(handle) {
         new Promise((resolve) => { setTimeout(() => resolve(false), ms); }),
       ]),
       begin: () => F.setDoc(deletionRef(), { startedAt: F.serverTimestamp() }),
+      unmark: () => F.deleteDoc(deletionRef()),
       // 「刪除中」的標記最後才刪，中途斷掉下次才接得下去。
       async wipe() {
         for (const name of ['days', 'metrics', 'foods', 'profile']) {

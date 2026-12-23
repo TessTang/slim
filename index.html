@@ -78,7 +78,7 @@ import {
   openPanel, fallbackHelp, authErrorText, copyToClipboard, download, backupName,
 } from './js/panel.js';
 import { canUse, refreshAccess } from './js/access.js';
-import { signOutSafely, openDelete, consentList, embeddedIn } from './js/account.js';
+import { signOutSafely, openDelete, cancelDeletion, deletionErrorText, consentList, embeddedIn } from './js/account.js';
 import { needsConsent, consentPatch } from './js/consent.js';
 import { needsOnboard, openOnboard } from './js/onboard.js';
 import { bodyFrom } from './js/machines.js';
@@ -462,9 +462,17 @@ window.addEventListener('hashchange', () => {
   window.slim = app;
   // 帳號刪到一半：接著刪完，不問問卷，也不重建任何資料。
   if (uid && app.store.deleting && app.store.account) {
-    stopCard('帳號還沒刪完', el('p', { class: 'gate-p' }, '上次刪除中途停了。請按「繼續刪除」把剩下的刪完。'),
-      el('button', { type: 'button', class: 'gate-btn', dataset: { testid: 'stop-resume' }, onclick: () => openDelete({ store: app.store, resume: true }) }, '繼續刪除'),
-      el('div', { class: 'gate-more' }, leaveButton('登出')));
+    const undo = app.store.deleteUndo;
+    stopCard(undo ? '帳號還沒刪除' : '帳號還沒刪完', el('p', { class: 'gate-p' }, undo ? '上次按了刪除，但還沒刪掉任何資料。' : '上次刪除中途停了。請按「繼續刪除」把剩下的刪完。'),
+      undo ? el('button', {
+        type: 'button', class: 'gate-btn', dataset: { testid: 'stop-undo' },
+        onclick: async (ev) => {
+          ev.target.disabled = true;
+          try { await cancelDeletion({ store: app.store }); location.reload(); } catch (err) { ev.target.disabled = false; toast(deletionErrorText(err), 'alert'); }
+        },
+      }, '不刪了，回去使用') : null,
+      undo ? null : el('button', { type: 'button', class: 'gate-btn', dataset: { testid: 'stop-resume' }, onclick: () => openDelete({ store: app.store, resume: true }) }, '繼續刪除'),
+      el('div', { class: 'gate-more' }, undo ? stopButton('stop-resume', '繼續刪除', () => openDelete({ store: app.store, resume: true })) : null, leaveButton('登出')));
     return;
   }
   if (!canUse(app.store)) { showStop(); return; }

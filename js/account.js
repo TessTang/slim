@@ -95,7 +95,7 @@ export async function runDeletion({ store, storage = globalThis.localStorage, re
         onStep('等紀錄同步');
         if (!(await a.flushed(waitMs))) throw fault('not-synced', '還有紀錄沒有同步，所以還沒有刪除任何東西。請連上網路再試一次。');
       }
-      storage.setItem(key, new Date().toISOString());
+      storage.setItem(key, 'asked');
       try { await within(a.begin(), waitMs); } catch (err) {
         // 確定被拒絕才算沒開始；等不到回應時雲端可能已經記下了，要當成開始了。
         if (err.code === 'permission-denied') { storage.removeItem(key); throw err; }
@@ -104,6 +104,7 @@ export async function runDeletion({ store, storage = globalThis.localStorage, re
       }
       started = true;
     }
+    storage.setItem(key, 'wiping');   // 從這裡開始就不能反悔了
     onStep('刪除紀錄');
     await within(a.wipe(), waitMs * 4);
     onStep('刪除登入帳號');
@@ -118,6 +119,13 @@ export async function runDeletion({ store, storage = globalThis.localStorage, re
   forgetDevice(store.user.uid, storage);
 }
 
+// 按過刪除但一筆都還沒刪（多半是斷線）：可以反悔。斷線時取消的動作會排在標記後面，連上網路一起送。
+export async function cancelDeletion({ store, storage = globalThis.localStorage, waitMs = 5000 }) {
+  if (storage.getItem(deletingKey(store.user.uid)) !== 'asked') throw fault('timeout', '已經開始刪除了，不能取消。請重新整理頁面。');
+  try { await within(store.account.unmark(), waitMs); } catch (err) { if (err.code !== 'timeout') throw err; }
+  storage.removeItem(deletingKey(store.user.uid));
+}
+
 export function deletionErrorText(err) {
   const code = String((err && err.code) || '');
   if (code === 'auth/user-mismatch') return '你選的是另一個 Google 帳號。請選目前登入的這一個。';
@@ -130,15 +138,16 @@ export function deletionErrorText(err) {
 
 export function openDelete({ store, resume = false, storage, onDone = () => location.reload() }) {
   let running = false;
+  let ran = false;
   let started = resume;
   let done = false;
-  let reauth = false;
-  let agreed = resume;
+  let reauth = resume;    // 隔了一段時間才接著刪，要再確認一次是本人
+  let agreed = false;
   const status = el('p', { class: 'box-p', role: 'status', dataset: { testid: 'delete-status' } });
   const say = (text, bad) => { status.textContent = text; status.classList.toggle('is-bad', !!bad); };
 
   const go = el('button', { type: 'button', class: 'btn-solid', dataset: { testid: 'delete-go' }, disabled: !agreed, onclick: run },
-    resume ? '繼續刪除' : '重新登入並刪除');
+    resume ? '重新登入並繼續刪除' : '重新登入並刪除');
   const backup = el('button', {
     type: 'button', class: 'btn', dataset: { testid: 'delete-export' },
     onclick: async () => {
@@ -153,24 +162,24 @@ export function openDelete({ store, resume = false, storage, onDone = () => loca
   const tick = el('input', { type: 'checkbox', dataset: { testid: 'delete-agree' }, onchange: (ev) => { agreed = ev.target.checked; go.disabled = !agreed; } });
 
   const body = el('div', null,
-    el('p', { class: 'box-p' }, resume ? '上次刪到一半。按下去會把剩下的刪完。'
+    el('p', { class: 'box-p' }, resume ? '會把剩下的紀錄、設定和登入帳號都刪掉。刪掉之後救不回來。'
       : '會刪掉你的每日紀錄、量測、食物庫、設定和登入帳號。刪掉之後救不回來。'),
     store.admin ? el('p', { class: 'box-p is-bad' }, '你是站長。刪除後，成員名單就沒有人能管理了。') : null,
-    resume ? null : el('label', { class: 'check-row' }, tick, el('span', null, '我知道刪除後救不回來')),
+    el('label', { class: 'check-row' }, tick, el('span', null, '我知道刪除後救不回來')),
     status,
-    el('div', { class: 'gate-more' }, resume ? null : backup, go));
+    el('div', { class: 'gate-more' }, backup, go));
 
   const box = openBox({
     title: '刪除全部資料與帳號',
     body: [body],
     canClose: () => !running,
     // 已經開始刪就不能回去繼續用，重新整理後會停在「繼續刪除」。
-    onClose: () => { if (started || done) onDone(); },
+    onClose: () => { if ((ran && started) || done) onDone(); },
   });
 
   async function run() {
     if (running || !agreed) return;
-    running = true;
+    running = true; ran = true;
     go.disabled = true; backup.disabled = true; tick.disabled = true;
     try {
       await runDeletion({ store, storage, resume: started, reauth, onStep: (t) => say(`${t}…`) });

@@ -29,7 +29,11 @@ export async function refreshAccess(store, storageArg, waitMs = ASK_WAIT_MS) {
     try { if (value) storage.setItem(key, value); else storage.removeItem(key); } catch (err) { /* 無痕模式 */ }
   };
   // 帳號刪到一半：這台裝置記得，或雲端說有，任一個成立就要接著刪。
-  try { store.deleting = !!storage.getItem(deletingKey(store.user.uid)); } catch (err) { /* 無痕模式 */ }
+  try {
+    const stage = storage.getItem(deletingKey(store.user.uid));
+    store.deleting = !!stage;
+    store.deleteUndo = stage === 'asked';   // 按過刪除，但一筆都還沒刪
+  } catch (err) { /* 無痕模式 */ }
   try {
     const got = await withLimit(store.checkMembership(), waitMs);
     store.deleting = store.deleting || !!got.deleting;
