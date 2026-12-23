@@ -2,7 +2,7 @@
 //
 // 清單存在 profile.machines。移除只是標記，不刪任何量測：舊紀錄還要叫得出那台的名字。
 
-import { el, clear, toast } from './ui.js';
+import { el, clear } from './ui.js';
 import { newId } from './schema.js';
 import { MAX_MACHINES, machinesOf, primaryOf, trendOf } from './machines.js';
 
@@ -48,32 +48,43 @@ export function mountMachines(env) {
   const { store, sec } = env;
   const host = el('div', { dataset: { testid: 'machines-host' } });
   let draft = null;        // 正在新增或編輯的那一台
-  let error = '';
+  let was = '';            // 打開時的樣子，用來判斷有沒有改過
   let asking = false;      // 移除要再確認一次
   let busy = false;
 
   async function save(r) {
-    if (r.error) { error = r.error; render(); return; }
-    if (busy) return;
+    if (r.error) { env.bar.fail(r.error, ''); return false; }
+    if (busy) return false;
+    let ok = false;
     busy = true;
     try {
       env.onSaved(await store.strict.setProfile(r.patch));
-      draft = null; error = ''; asking = false;
+      draft = null; asking = false; ok = true;
       if (env.onMachines) env.onMachines();
     } catch (err) {
-      error = `沒有存起來。${(err && err.message) || err}`;
+      env.bar.fail(err);
     }
     busy = false;
     render();
+    if (ok) env.bar.saved();
+    return ok;
   }
 
-  const open = (m) => { draft = m; error = ''; asking = false; render(); const i = host.querySelector('input'); if (i) i.focus({ preventScroll: true }); };
+  const cancel = () => { draft = null; asking = false; render(); };
+  const saveDraft = () => save(upsertMachine(env.getProfile(), draft));
+  // 換角色時，表單上打好的名稱一起存，不要丟掉。
+  function saveRole(role) {
+    const r = upsertMachine(env.getProfile(), draft);
+    return save(r.error ? r : { patch: { ...r.patch, [role]: draft.id } });
+  }
+
+  const open = (m) => { draft = m; was = JSON.stringify(m); asking = false; render(); const i = host.querySelector('input'); if (i) i.focus({ preventScroll: true }); };
   const btn = (text, testid, onclick, cls = 'btn') => el('button', { type: 'button', class: cls, dataset: { testid }, onclick }, text);
   const field = (key, label, hint) => el('div', { class: 'panel-field' },
     el('label', { for: `mach-${key}` }, label),
     el('span', { class: 'panel-input' }, el('input', {
       id: `mach-${key}`, class: 'sunk-input is-text', type: 'text', maxlength: '20', placeholder: hint, value: draft[key] || '',
-      dataset: { testid: `mach-${key}` }, oninput: (e) => { draft[key] = e.target.value; },
+      dataset: { testid: `mach-${key}` }, oninput: (e) => { draft[key] = e.target.value; env.bar.refresh(); },
     })));
 
   function form(p) {
@@ -88,12 +99,8 @@ export function mountMachines(env) {
         onclick: () => { draft.type = t.id; render(); },
       }, el('span', null, t.label, el('small', null, t.sub))))),
       id ? el('div', { class: 'panel-btns is-two' },
-        primaryOf(p) === id ? null : btn('設為主要', 'mach-primary', () => save({ patch: { ...keepRoles(p), primaryMachine: id } })),
-        trendOf(p) === id ? null : btn('設為看趨勢', 'mach-trend', () => save({ patch: { ...keepRoles(p), trendMachine: id } }))) : null,
-      error ? el('p', { class: 'panel-note is-alert', role: 'alert', dataset: { testid: 'mach-error' } }, error) : null,
-      el('div', { class: 'panel-btns is-two' },
-        btn('取消', 'mach-cancel', () => { draft = null; error = ''; render(); }),
-        btn(id ? '存檔' : '加入', 'mach-save', () => save(upsertMachine(env.getProfile(), draft)), 'btn-solid')),
+        primaryOf(p) === id ? null : btn('設為主要', 'mach-primary', () => saveRole('primaryMachine')),
+        trendOf(p) === id ? null : btn('設為看趨勢', 'mach-trend', () => saveRole('trendMachine'))) : null,
       id && machinesOf(p).length > 1 ? el('div', null,
         asking ? el('p', { class: 'panel-note' }, '移除後不能再用它記量測。以前的紀錄都會保留，圖上還看得到。') : null,
         el('div', { class: 'panel-btns' }, btn(asking ? '確定移除' : '移除這台', 'mach-remove', () => {
@@ -104,6 +111,9 @@ export function mountMachines(env) {
 
   function render() {
     clear(host);
+    env.bar.edit('machines', draft ? {
+      idle: draft.id ? '編輯機器' : '新增機器', changed: () => !!draft && JSON.stringify(draft) !== was, save: saveDraft, cancel, ids: ['mach-cancel', 'mach-save'],
+    } : null);
     if (env.unread()) return;
     const p = env.getProfile();
     const list = machinesOf(p);

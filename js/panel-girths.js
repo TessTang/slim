@@ -1,6 +1,6 @@
 // Slim · 設定裡的「圍度」：勾選要量的部位，也可以自己加（設計 4.11）。
 
-import { el, clear, toast } from './ui.js';
+import { el, clear } from './ui.js';
 import { newId } from './schema.js';
 import { PARTS, MAX_CUSTOM, chosenOf, customOf, togglePart, addCustom, removeCustom } from './girths.js';
 
@@ -18,8 +18,9 @@ export function mountGirths(env) {
     try {
       env.onSaved(await store.strict.setProfile(patch));
       name = '';
+      env.bar.saved();
     } catch (err) {
-      toast(`沒有存起來。${(err && err.message) || err}`, 'alert');
+      env.bar.fail(err);
     }
     busy = false;
     render();
@@ -29,7 +30,7 @@ export function mountGirths(env) {
 
   function add() {
     const r = addCustom(env.getProfile(), name, newId('g'));
-    if (r.error) toast(r.error, 'alert'); else save(r.patch);
+    if (r.error) env.bar.fail(r.error, ''); else save(r.patch);
   }
 
   function render() {

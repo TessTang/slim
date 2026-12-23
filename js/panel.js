@@ -1,6 +1,6 @@
 // Slim · 資料與設定面板。
 // 從頂部那顆狀態籤打開，是覆蓋層不是分頁：**不佔五格 tab、不改 hash**。
-// 裝的是三件事：模式與登入、備份（匯出與匯入）、Profile 的目標設定。
+// 分四頁：資料/目標、顯示設定、量測功能、帳號設定。存檔的結果與「還沒儲存」都寫在最下面那一條（panel-bar.js）。
 
 import { MEALS, EXTRA_KEYS } from './schema.js';
 import { machineName } from './machines.js';
@@ -16,12 +16,16 @@ import { mountGoals, screenImport } from './panel-goals.js';
 import { mountDisplay } from './panel-display.js';
 import { mountMachines } from './panel-machines.js';
 import { mountGirths } from './panel-girths.js';
+import { mountBar } from './panel-bar.js';
 import { usedParts, girthOf } from './girths.js';
+import { periodDates, migrated, periodsOf, flaggedRuns, mergeRuns } from './period.js';
 import {
   FIRESTORE_RULES, RULES_WHERE, RULES_WHY, firestoreGuidance, firestoreErrorText, isQuietReason,
 } from './fberrors.js';
 
 export { parseGoals } from './panel-goals.js';
+
+const TABS = [['goals', '資料/目標'], ['display', '顯示設定'], ['measure', '量測功能'], ['account', '帳號設定']];
 
 // ---- CSV ----
 
@@ -47,11 +51,16 @@ const SOURCE_LABEL = { label: '營養標示', ai: 'AI 估算', manual: '手動�
 
 const unitWord = (item) => (item.unit === 'g' ? 'g' : (item.servingLabel || '份'));
 
-export function dietCsv(days) {
+export function dietCsv(days, profile, today) {
   const rows = [];
-  // 有標過生理期才多一欄；那天沒有記食物也要留一列，不然標記會不見。
-  const marked = (days || []).some((d) => d.period);
-  for (const day of days || []) {
+  // 有記過生理期才多一欄；那天沒有記食物也要留一列，不然標記會不見。
+  const dates = periodDates(profile, days, today || '9999-12-31');
+  const marked = dates.size > 0;
+  const have = new Set((days || []).map((d) => d.date));
+  const all = (days || []).concat([...dates].filter((d) => !have.has(d)).map((date) => ({ date })))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  for (const day of all) {
+    const on = dates.has(day.date);
     const before = rows.length;
     for (const meal of MEALS) {
       for (const item of (day.meals && day.meals[meal.key]) || []) {
@@ -60,11 +69,11 @@ export function dietCsv(days) {
           item.kcal, item.protein, item.fat, item.carb,
           ...EXTRA_KEYS.map((k) => (item[k] == null ? '' : item[k])),
           SOURCE_LABEL[item.source] || item.source || '',
-          ...(marked ? [day.period ? '是' : ''] : []),
+          ...(marked ? [on ? '是' : ''] : []),
         ]);
       }
     }
-    if (day.period && rows.length === before) rows.push([day.date, ...Array(DIET_HEADER.length - 1).fill(''), '是']);
+    if (on && rows.length === before) rows.push([day.date, ...Array(DIET_HEADER.length - 1).fill(''), '是']);
   }
   return toCsv(marked ? DIET_HEADER.concat('生理期') : DIET_HEADER, rows);
 }
@@ -231,14 +240,17 @@ export function openPanel(ctx) {
   let pending = null;   // 待確認的匯入：{ data, counts }
   const root = el('div', { id: 'slim-panel', class: 'panel-root', role: 'dialog', 'aria-modal': 'true', 'aria-label': '資料與設定' });
 
+  const bar = mountBar();
+  let ready = false;
   const close = () => {
     document.removeEventListener('keydown', onKey);
+    bar.stop();
     root.remove();
     if (typeof ctx.onClose === 'function') ctx.onClose();
   };
   function onKey(ev) {
     if (document.getElementById('slim-wiz')) return;   // 問卷開在上面時，Esc 不收掉底下的設定
-    if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); bar.leave(close); }
   }
   document.addEventListener('keydown', onKey);
 
@@ -254,7 +266,8 @@ export function openPanel(ctx) {
     ...kids);
 
   const env = {
-    store, sec, today: todayKey(profile, new Date()), reread,
+    store, sec, bar, today: todayKey(profile, new Date()), reread,
+    onIncomplete: () => { if (ready) renderTabs(); },   // 分頁列還沒建好之前不畫
     getProfile: () => profile,
     unread: () => profileUnread,
     onSaved: (saved) => {
@@ -375,6 +388,13 @@ export function openPanel(ctx) {
     data.profile = r.profile;
     return r.dropped;
   }
+  // 舊備份的生理期是每天打勾。現在這個帳號已經改成一段一段記的話，把那些勾併進清單，不然匯入後看不到。
+  async function carryPeriods(data) {
+    const runs = flaggedRuns(data.days);
+    if (!runs.length || migrated(data.profile)) return;
+    const now = await store.strict.getProfile();
+    if (migrated(now)) data.profile = { ...(data.profile || {}), periods: mergeRuns(periodsOf(now), runs, env.today) };
+  }
   const withLeft = (v, left) => (left.length ? { ...v, text: `${v.text}。這幾項沒有匯入，因為數字不合理，或要先確認是醫師或營養師給的（可以到設定自己填）：${left.join('；')}` } : v);
 
   // 匯入的目標也要套用到今天，跟在設定頁改目標一樣。檔案裡今天那一天自己帶著目標的話就照檔案的。
@@ -410,6 +430,7 @@ export function openPanel(ctx) {
           onclick: async (ev) => {
             ev.target.disabled = true;
             try {
+              await carryPeriods(pending.data);
               const left = await screen(pending.data);
               // 檔案裡的目標會蓋掉現在的，先把過去的日子釘在原本的目標上。
               if (pending.data.profile) await freezeDays(store, await store.strict.getProfile());
@@ -515,6 +536,7 @@ export function openPanel(ctx) {
             onclick: async (ev) => {
               ev.target.disabled = true;
               try {
+                await carryPeriods(uploadPending.dump);
                 const left = await screen(uploadPending.dump);
                 if (uploadPending.dump.profile) await freezeDays(store, await store.strict.getProfile());
                 await store.strict.importAll(uploadPending.dump);
@@ -638,7 +660,7 @@ export function openPanel(ctx) {
         el('button', {
           type: 'button', class: 'btn', dataset: { testid: 'export-csv-diet' },
           onclick: (ev) => exportWith(ev.target, (dump) => {
-            download(backupName('diet'), dietCsv(dump.days), 'text/csv');
+            download(backupName('diet'), dietCsv(dump.days, dump.profile, env.today), 'text/csv');
           }),
         }, '匯出 CSV · 每日飲食明細'),
         el('button', {
@@ -658,43 +680,58 @@ export function openPanel(ctx) {
       }, '刪除全部資料與帳號')));
   }
 
-  function render() {
-    // 還沒登入（或退回本機）的人第一件事是登入，其他時候設定放最上面。
-    const needLogin = store.mode === 'local' && store.configured;
-    clear(root);
-    root.appendChild(el('div', { class: 'panel-scrim', onclick: close }));
-    root.appendChild(el('div', {
-      class: 'panel-sheet',
-      style: {
-        borderRadius: '24px 24px 0 0', borderTop: 'none',
-        boxShadow: '0 -8px 20px rgba(31,45,61,.18)',
-      },
-    },
-      el('div', { class: 'panel-head' },
-        el('div', null,
-          el('strong', null, '資料與設定'),
-          el('span', null, '顯示、目標、登入、備份')),
-        el('button', {
-          type: 'button', class: 'panel-x', 'aria-label': '關閉',
-          dataset: { testid: 'panel-close' }, onclick: close,
-          style: {
-            border: 'none', borderRadius: 'var(--r-btn)',
-            background: 'transparent', boxShadow: 'none',
-          },
-        }, '關閉')),
-      el('div', { class: 'panel-body' },
-        needLogin ? modeSection() : null,
-        display.host,
-        goals.host,
-        machines.host,
-        girths.host,
-        needLogin ? null : modeSection(),
-        membersSection(),
-        uploadSection(),
-        backupSection(),
-        deleteSection())));
+  // 還沒登入（或退回本機）的人第一件事是登入，其他時候先看目標。
+  let tab = store.mode === 'local' && store.configured ? 'account' : 'goals';
+  const account = el('div');
+  const panes = { goals: [goals.host], display: [display.host], measure: [machines.host, girths.host], account: [account] };
+  const tabsHost = el('div', { class: 'panel-tabs', role: 'tablist', 'aria-label': '設定分類' });
+  const body = el('div', { class: 'panel-body' }, ...TABS.map(([id]) => el('div', {
+    role: 'tabpanel', id: `panel-pane-${id}`, 'aria-labelledby': `panel-tab-${id}`, dataset: { pane: id },
+  }, ...panes[id])));
+
+  function renderTabs() {
+    const had = tabsHost.contains(document.activeElement);
+    clear(tabsHost);
+    for (const [id, label] of TABS) {
+      const missing = id === 'goals' && goals.incomplete();
+      const node = el('button', {
+        type: 'button', role: 'tab', id: `panel-tab-${id}`, 'aria-controls': `panel-pane-${id}`, tabindex: id === tab ? '0' : '-1',
+        'aria-selected': String(id === tab), dataset: { testid: `tab-${id}` },
+        onclick: () => show(id),
+        onkeydown: (ev) => {
+          const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+          if (!step) return;
+          ev.preventDefault();
+          show(TABS[(TABS.findIndex((t) => t[0] === id) + step + TABS.length) % TABS.length][0]);
+        },
+      }, label, missing ? el('i', { 'aria-hidden': 'true', dataset: { testid: 'tab-missing' } }, '!') : null);
+      if (missing) node.setAttribute('aria-label', `${label}，還有資料沒填`);
+      tabsHost.appendChild(node);
+    }
+    for (const pane of body.children) pane.hidden = pane.dataset.pane !== tab;
+    if (had) tabsHost.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+  }
+  function show(id) {
+    if (id === tab) return;
+    bar.leave(() => { tab = id; bar.clearNote(); renderTabs(); body.scrollTop = 0; });
   }
 
+  // 只重畫帳號那一頁。其他頁自己管自己，不然名單讀完會把正在打字的欄位換掉。
+  function render() {
+    const keep = body.scrollTop;
+    clear(account);
+    for (const x of [modeSection(), membersSection(), uploadSection(), backupSection(), deleteSection()]) if (x) account.appendChild(x);
+    body.scrollTop = keep;
+  }
+
+  root.appendChild(el('div', { class: 'panel-scrim', onclick: () => bar.leave(close) }));
+  root.appendChild(el('div', { class: 'panel-sheet' },
+    el('div', { class: 'panel-head' },
+      el('strong', null, '資料與設定'),
+      el('button', { type: 'button', class: 'panel-x', 'aria-label': '關閉', dataset: { testid: 'panel-close' }, onclick: () => bar.leave(close) }, '關閉')),
+    tabsHost, body, bar.host));
+  ready = true;
+  renderTabs();
   render();
   document.body.appendChild(root);
   findOldLocal();

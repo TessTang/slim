@@ -928,3 +928,51 @@ table.data.ref.is-grid th, table.data.ref.is-grid td { padding-left: 5px; paddin
 .ref-body .check-row { margin-top: 14px; }
 .ref-body .check-row, .gate-card .check-row { min-height: var(--tap-min); align-items: center; }
 .ref-body .check-row input, .gate-card .check-row input { margin: 0; }
+
+/* 設定頁：四個分頁、最下面的儲存列 */
+.panel-sheet { box-shadow: 0 -8px 20px rgba(31, 45, 61, .18); }
+.panel-x { border: 0; border-radius: var(--r-btn); }
+.panel-tabs {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; flex: none;
+  margin: 10px 12px 0; padding: 4px; border-radius: var(--r-btn);
+  background: var(--card-sunk); box-shadow: inset 0 3px 6px rgba(31, 45, 61, .14);
+}
+.panel-tabs button {
+  position: relative; min-height: var(--tap-min); min-width: 0; padding: 0; border: 0; border-radius: 10px;
+  background: transparent; color: var(--ink-70); font-family: inherit; font-size: var(--fs-base); white-space: nowrap; cursor: pointer;
+}
+.panel-tabs button[aria-selected='true'] { background: var(--ink); color: var(--paper); font-weight: 700; }
+.panel-tabs button:focus-visible { outline: 2px solid var(--accent-deep); outline-offset: 2px; }
+.panel-tabs i {
+  position: absolute; top: -5px; right: -1px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--alert-ink); color: var(--card); font-style: normal; font-weight: 700; font-size: var(--fs-label); line-height: 18px; text-align: center;
+}
+.panel-body { flex: 1 1 auto; min-height: 0; }
+.panel-bar { flex: none; background: var(--card); box-shadow: 0 -4px 14px rgba(31, 45, 61, .2); padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
+.bar-note { display: flex; align-items: center; gap: 8px; font-size: var(--fs-body); font-weight: 700; line-height: 1.6; }
+.bar-note.is-bad { color: var(--alert-ink); }
+.bar-note i {
+  flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--accent-deep); color: var(--card);
+  font-style: normal; line-height: 24px; text-align: center;
+}
+.bar-note + .bar-form { margin-top: 8px; }
+.bar-form { display: flex; align-items: center; gap: 8px; }
+.bar-form b { flex: 1; min-width: 0; font-size: var(--fs-body); }
+.bar-form .btn, .bar-form .btn-solid { flex: none; width: auto; min-height: var(--tap-min); padding: 0 18px; }
+.panel-note.is-bad { color: var(--alert-ink); }
+.auto-row { align-items: flex-start; min-height: var(--tap-min); padding: 8px 0 4px; font-size: var(--fs-base); }
+.auto-row small { display: block; font-size: var(--fs-tiny); color: var(--ink-62); line-height: 1.7; }
+
+/* 生理期：今日頁那一格與紀錄清單 */
+.period-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--fs-body); }
+.period-row .btn, .period-row .btn-solid { width: auto; min-height: var(--tap-min); padding: 0 18px; }
+.period-on { font-size: var(--fs-h2); }
+.period-lead { font-size: var(--fs-base); line-height: 1.7; margin: 0 0 8px; }
+.period-sub { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0 0; font-size: var(--fs-label); color: var(--ink-70); }
+.period-dates { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 8px; }   /* 320 寬放不下兩個日期，自動變上下排 */
+.period-date { display: grid; gap: 4px; min-width: 0; font-size: var(--fs-label); color: var(--ink-70); }
+.period-date input {
+  width: 100%; min-width: 0; min-height: var(--tap-min); border: 0; border-radius: var(--r-btn); background: var(--card-sunk);
+  box-shadow: inset 0 3px 6px rgba(31, 45, 61, .16); padding: 8px 10px; font-family: inherit; font-size: var(--fs-body); color: var(--ink);
+}
+.panel-confirm .period-date input { background: var(--card); }

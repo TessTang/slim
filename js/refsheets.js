@@ -7,7 +7,7 @@ import {
   HPA, fiberRow, bodyFatRow, FAT_LABELS, FAT_AGES, FIBER_AGES, fatRowsOf, fiberRowsOf,
 } from './refs.js';
 import {
-  ACTIVITY, PACE, ageOf, bmiOf, bmrOf, weightRange, proteinWeight, defaultProteinPerKg,
+  ACTIVITY, PACE, ageOf, bmiOf, bmrOf, weightRange, proteinWeight, weightWord, defaultProteinPerKg,
   waterFor, recommend, has,
 } from './targets.js';
 
@@ -52,7 +52,7 @@ const SHEETS = {
       ],
       mine: isNum(value) ? [
         '你目前填的是 ', { b: `${n2(value)} g` },
-        w ? `，乘上計算用體重 ${n1(w)} kg 是每天 ` : '', w ? { b: `${n0(value * w)} g` } : '', '。',
+        w ? `，乘上${weightWord(weight, p.heightCm)}是每天 ` : '', w ? { b: `${n0(value * w)} g` } : '', '。',
         value > base ? `高於國健署的建議 ${base} g。` : value < base ? `低於國健署的建議 ${base} g。` : '跟國健署的建議一樣。',
       ] : null,
       note: `${w && weight > w + 0.05 ? '體重超過 BMI 24 的部分只算四分之一（App 估算）。' : ''}有腎臟病的人請依醫師或營養師的建議。`,

@@ -9,6 +9,7 @@ import { chosenOf, girthOf, putGirth } from '../girths.js';
 import { refButton } from '../reflight.js';
 import { reportImport } from '../report-import.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
+import { syncProtein } from '../protein-sync.js';
 
 const E = el;
 
@@ -485,9 +486,10 @@ export default {
               state.formOpen = false;
               state.source = state.formSource;
               setViewPref('body.source', state.formSource);
+              const more = await followWeight();
               await load();
               render();
-              toast('已存入 ' + nameOf(state.formSource) + ' ' + state.formDate, 'ok');
+              toast('已存入 ' + nameOf(state.formSource) + ' ' + state.formDate + more, 'ok');
             },
             style: solidBtn(),
           }, state.draftLoading ? '讀取中' : '存檔')),
@@ -496,6 +498,19 @@ export default {
     }
 
     // 這一天這台機器已經有紀錄才會出現。按第二次才真的刪。
+    // 體重變了，蛋白質目標跟著算（只有打開「跟著體重自動更新」的人）。回要接在提示後面的那句話。
+    async function followWeight() {
+      try {
+        const saved = await syncProtein(ctx.store);
+        if (!saved) return '';
+        ctx.profile = saved;
+        if (ctx.onProfileSaved) ctx.onProfileSaved(saved);
+        return `，蛋白質目標改成 ${saved.proteinTargetG} g`;
+      } catch (err) {
+        return '。蛋白質目標這次沒有跟著更新，下次記體重會再算';
+      }
+    }
+
     function removeBlock() {
       const what = `${nameOf(state.formSource)} ${state.formDate}`;
       return E('div', { style: { marginTop: '10px' } },
@@ -516,9 +531,10 @@ export default {
               return;
             }
             state.formOpen = false;
+            const more = await followWeight();
             await load();
             render();
-            toast('已刪除 ' + what, 'info');
+            toast('已刪除 ' + what + more, 'info');
           },
           style: ghostBtn({ color: TK.alertInk, minHeight: '44px' }),
         }, state.asking ? '確定刪除' : '刪除這筆量測'));
@@ -600,9 +616,10 @@ export default {
             state.reportOpen = false;
             state.source = m.source;
             setViewPref('body.source', m.source);
+            const more = await followWeight();
             await load();
             render();
-            toast('已存入 ' + nameOf(m.source) + ' ' + m.date, 'ok');
+            toast('已存入 ' + nameOf(m.source) + ' ' + m.date + more, 'ok');
           },
         }));
       } else {

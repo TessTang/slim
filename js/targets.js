@@ -85,6 +85,13 @@ export function proteinWeight(weightKg, heightCm) {
   return weightKg <= top ? weightKg : top + (weightKg - top) * 0.25;
 }
 
+// 超過標準體重的部分只算四分之一，換算出來的不是秤上的數字，所以兩個都寫。
+export function weightWord(weightKg, heightCm) {
+  const used = proteinWeight(weightKg, heightCm);
+  const n = (v) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(v);
+  return Math.abs(weightKg - used) < 0.05 ? `體重 ${n(weightKg)} kg` : `換算體重 ${n(used)} kg（秤上是 ${n(weightKg)} kg，超過標準的部分只算四分之一）`;
+}
+
 export const defaultProteinPerKg = (age) => (isNum(age) && age >= 70 ? HPA.proteinElder : HPA.proteinAdult);
 
 // 每天最多可以少吃多少：750 大卡、每週體重的 1%、不低於熱量下限，三個取最小。

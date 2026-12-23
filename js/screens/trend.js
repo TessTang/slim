@@ -8,6 +8,8 @@ import { machineName, sourcesOf } from '../machines.js';
 import { chosenOf, girthOf } from '../girths.js';
 import { card, sunkInput, pill } from '../skin.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
+import { periodDates } from '../period.js';
+import { todayKey } from '../nutrition.js';
 
 const E = el;
 
@@ -512,7 +514,8 @@ export default {
     function weightLike(read, unit, decimals, titleText, capText, goalKey) {
       const gap = goalKey ? goalGaps(ctx.profile, state.allMetrics).find((x) => x.key === goalKey) : null;
       const dates = dateRange(state.from, state.to);
-      const marked = new Set(goalKey === 'weightKg' && ctx.profile.trackPeriod ? state.days.filter((d) => d.period).map((d) => d.date) : []);
+      const marked = goalKey === 'weightKg' && ctx.profile.trackPeriod
+        ? new Set([...periodDates(ctx.profile, state.days, todayKey(ctx.profile, new Date()))].filter((d) => d >= state.from && d <= state.to)) : new Set();
       const series = sourcesOf(ctx.profile, state.metrics).map((k, i) => ({
         key: k, label: machineName(ctx.profile, k), ...LINES[i % LINES.length], points: pointsOf(k, read),
       }));

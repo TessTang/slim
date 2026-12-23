@@ -14,6 +14,7 @@ import {
   TRACKS, displayOf, tracksOf, isOver, lowBy, limitText, noteText, noGoalText,
 } from '../tracks.js';
 import { TK, SANS, MONO, COND } from '../tokens.js';
+import { periodCard } from '../period-ui.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
 
 const WATER_STEPS = [100, 250, 500];
@@ -948,17 +949,11 @@ export default {
     }
 
     // ---------- 生理期 ----------
+    // 卡片自己重畫自己，不跟著整頁換掉：存到一半整頁重畫的話，按鈕會在手指下消失。
+    const period = periodCard(ctx, (how) => { period.render(); if (!(how && how.quiet)) renderSaved(); });
     function periodBlock() {
-      const box = E('input', {
-        type: 'checkbox', id: 'today-period', dataset: { testid: 'period' },
-        checked: day.period ? 'checked' : null,
-        onchange: (ev) => persist((d) => { d.period = !!ev.target.checked; }),
-        style: { width: '20px', height: '20px', accentColor: TK.ink, margin: '0' },
-      });
-      if (day.period) box.checked = true;
-      return E('div', { style: card({ padding: '6px 16px' }) },
-        E('label', { for: 'today-period', style: { display: 'flex', alignItems: 'center', gap: '10px', minHeight: '44px', fontSize: '15px', cursor: 'pointer' } },
-          box, isToday() ? '今天是生理期' : '這一天是生理期'));
+      period.render();
+      return E('div', { style: card({ padding: '12px 16px' }) }, period.host);
     }
 
     // ---------- 運動 ----------
@@ -1045,6 +1040,7 @@ export default {
 
     render();
     loadRecap();
+    if (ctx.profile.trackPeriod) period.start();
 
     return function unmount() {
       alive = false;

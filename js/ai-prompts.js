@@ -6,6 +6,7 @@ import { PARTS, usedParts, girthOf } from './girths.js';
 import { MEALS, foodIdentityKey, nowIso } from './schema.js';
 import { foodFromPortion } from './nutrition.js';
 import { rangeOf, personAge } from './ranges.js';
+import { periodSpans } from './period.js';
 
 const MEAL_KEYS = MEALS.map(m => m.key);
 
@@ -303,7 +304,9 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee, includ
   if (!dayList.length) lines.push('| （這段期間沒有任何飲食紀錄） | | | | | | | | | | |');
   else lines.push('', '鈉、纖維、糖不是每樣食物都有資料，「沒填」是沒有資料、不是 0，有數字的那幾天實際也可能更高。糖是標示上的總糖。');
 
-  const marked = includePeriod ? dayList.filter((d) => d.period).map((d) => d.date) : [];
+  // 範圍看這份報告實際有資料的第一天到最後一天：沒記食物但有量體重的那幾天也要算。
+  const seen = dayList.map((d) => d.date).concat(metricList.map((m) => m.date)).sort();
+  const marked = includePeriod && seen.length ? periodSpans(p, dayList, todayIsoDate(), seen[0], seen[seen.length - 1]) : [];
   if (marked.length) lines.push('', `這幾天是生理期：${marked.join('、')}。體重可能因為水分偏高，看趨勢時請把這幾天分開看。`);
 
   machines.forEach((m, n) => {

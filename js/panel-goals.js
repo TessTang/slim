@@ -8,12 +8,13 @@ import { el, clear, toast } from './ui.js';
 import { refButton } from './reflight.js';
 import { openOnboard } from './onboard.js';
 import { macroTargets, addDays } from './nutrition.js';
-import { bodyFrom, machinesOf, MAX_MACHINES } from './machines.js';
+import { bodyFrom, machinesOf, machineName, MAX_MACHINES } from './machines.js';
+import { autoOn, latestWeighed } from './protein-sync.js';
 import { MAX_CUSTOM } from './girths.js';
 import { saveProfile } from './snapshot.js';
 import {
   GOALS, ACTIVITY, PACE, CONDITIONS, PROTEIN_PER_KG, recommend, checkTargets, missingAnswers, cutBlock, ageOf,
-  proteinWeight, goalWeightOf, weightForBodyFat, planForDate, weeksFor, basisOf, recheckReason, carbBand,
+  proteinWeight, weightWord, goalWeightOf, weightForBodyFat, planForDate, weeksFor, basisOf, recheckReason, carbBand,
 } from './targets.js';
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -153,7 +154,7 @@ export function dateAdvice(profile, body, rec, today) {
 
 const TARGETS = ['kcalTargetBase', 'kcalFloor', 'proteinTargetG', 'proteinPerKg', 'carbPctLo', 'carbPctHi'];
 
-// env：{ store, sec, today, getProfile(), onSaved(profile), unread(), reread() }
+// env：{ store, sec, bar, onIncomplete(), today, getProfile(), onSaved(profile), unread(), reread() }
 export function mountGoals(env) {
   const { store, sec, today } = env;
   const host = el('div', { dataset: { testid: 'goals-host' } });
@@ -162,6 +163,9 @@ export function mountGoals(env) {
   let loaded = false;
   let draft = {};
   let perKg = false;         // 蛋白質用「每公斤幾克」填
+  let auto = false;          // 每公斤模式下，跟著最近一次體重自動更新
+  let latest = null;         // 最近一次體重，不管哪一台
+  let was = '';              // 重設時的樣子，用來判斷有沒有改過
   let needDoctor = [];
   let doctorOk = false;
   let hints = {};
@@ -175,15 +179,24 @@ export function mountGoals(env) {
     draft.pace = p.pace || null;
     perKg = isNum(p.proteinPerKg);
     draft.proteinPerKg = String(p.proteinPerKg ?? '');
+    auto = autoOn(p);
     needDoctor = [];
     doctorOk = false;
+    was = stamp();
   }
+  const stamp = () => JSON.stringify([draft, perKg, perKg && auto]);
 
   async function loadBody() {
-    body = bodyFrom(await store.strict.listMetrics(addDays(today, -400), today), P());
+    const list = await store.strict.listMetrics(addDays(today, -400), today);
+    body = bodyFrom(list, P());
+    latest = latestWeighed(list, P());
     loaded = true;
     bodyError = false;
   }
+
+  // 換算蛋白質用哪個體重：自動更新的人用最近一次，其他人用主要機器。
+  const usedKg = () => (perKg && auto && latest ? latest.weightKg : body && body.weightKg);
+  const usedBody = () => (body && isNum(usedKg()) ? { ...body, weightKg: usedKg() } : body);
 
   // 依目前草稿算出「存起來會變成什麼」。
   function draftProfile() {
@@ -192,12 +205,13 @@ export function mountGoals(env) {
     const patch = { ...(parsed.patch || {}) };
     const errors = (parsed.errors || []).slice();
     const x = Number(draft.proteinPerKg);
-    const w = proteinWeight(body && body.weightKg, patch.heightCm === undefined ? p.heightCm : patch.heightCm);
+    const w = proteinWeight(usedKg(), patch.heightCm === undefined ? p.heightCm : patch.heightCm);
     if (!perKg) patch.proteinPerKg = null;
     else if (String(draft.proteinPerKg).trim() === '') { patch.proteinPerKg = null; patch.proteinTargetG = null; }
     else if (!(x >= PROTEIN_PER_KG.min && x <= PROTEIN_PER_KG.max)) errors.push(`蛋白質每公斤要在 ${PROTEIN_PER_KG.min} 到 ${PROTEIN_PER_KG.max} g 之間`);
     else if (!w) errors.push('還沒有體重紀錄，算不出蛋白質克數。請先記一次體重，或改成直接填克數');
     else { patch.proteinPerKg = x; patch.proteinTargetG = Math.round(x * w); }
+    patch.proteinAuto = perKg && auto && isNum(patch.proteinPerKg);
     patch.goalDate = draft.goalDate || null;
     patch.pace = draft.pace;
     return { errors, patch, next: { ...p, ...patch } };
@@ -208,9 +222,9 @@ export function mountGoals(env) {
     const { next } = draftProfile();
     const rec = recommend(next, body, today);
     const say = (name, text) => { if (hints[name]) hints[name].textContent = text || ''; };
-    const w = proteinWeight(body && body.weightKg, next.heightCm);
+    const w = proteinWeight(usedKg(), next.heightCm);
     const g = next.proteinTargetG;
-    say('proteinTargetG', !isNum(g) ? '' : perKg ? (next.proteinPerKg && w ? `× 計算用體重 ${n1(w)} kg ＝ 每天 ${n0(g)} g` : '')
+    say('proteinTargetG', !isNum(g) ? '' : perKg ? (next.proteinPerKg && w ? `× ${weightWord(usedKg(), next.heightCm)} ＝ 每天 ${n0(g)} g` : '')
       : w ? `等於每公斤 ${n1(g / w)} g，不隨體重變動` : '不隨體重變動');
     const m = macroTargets(next, null);
     say('carbPctHi', isNum(m.carb.lo)
@@ -242,17 +256,17 @@ export function mountGoals(env) {
     }
   }
 
-  const set = (name, value) => { draft[name] = value; needDoctor = []; doctorOk = false; };
+  const set = (name, value) => { draft[name] = value; needDoctor = []; doctorOk = false; env.bar.refresh(); };
 
   function refCtx(ref) {
     const { next } = draftProfile();
-    const w = proteinWeight(body && body.weightKg, next.heightCm);
+    const w = proteinWeight(usedKg(), next.heightCm);
     const value = {
       protein: perKg ? next.proteinPerKg : (w && isNum(next.proteinTargetG) ? Math.round(next.proteinTargetG / w * 100) / 100 : null),
       kcal: next.kcalTargetBase, floor: next.kcalFloor, sodium: next.sodiumMaxMg, fiber: next.fiberTargetG,
       water: next.waterTargetMl, goalWeight: next.goalWeightKg, goalBodyFat: next.goalBodyFatPct,
     }[ref];
-    return { profile: next, body, today, value };
+    return { profile: next, body: usedBody(), today, value };
   }
 
   function field(name, label, unit, ref, input) {
@@ -285,7 +299,8 @@ export function mountGoals(env) {
       line('活動量', p.activity ? ACTIVITY[p.activity].label : ''),
       line('重量訓練', p.resistance === true ? '有' : p.resistance === false ? '沒有' : ''),
       line('健康狀況', Array.isArray(p.conditions) ? (cond.join('、') || '以上皆無') : ''),
-      line('計算用體重', bodyError ? '現在讀不到' : body && isNum(body.weightKg) ? `${n1(body.weightKg)} kg` : loaded ? '' : '讀取中'),
+      line('目前體重', bodyError ? '現在讀不到' : body && isNum(body.weightKg)
+        ? `${n1(body.weightKg)} kg（${Number(body.weightDate.slice(5, 7))}/${Number(body.weightDate.slice(8))}，${machineName(p, body.source)}）` : loaded ? '' : '讀取中'),
       why ? el('div', { class: 'recap-tip', dataset: { testid: 'recheck' } }, why) : null,
       el('div', { class: 'panel-btns' },
         why && !missing.length ? el('button', { type: 'button', class: 'btn-solid', dataset: { testid: 'data-recheck' }, onclick: () => ask(true) }, '看新的建議') : null,
@@ -302,7 +317,7 @@ export function mountGoals(env) {
         try { await loadBody(); } catch (err) { bodyError = true; }
         resetDraft();
         render();
-        toast(how.adopted ? '目標已更新' : '資料已存，目標沒有變', 'info');
+        env.bar.saved(how.adopted ? '已儲存，目標已更新' : '已儲存，目標沒有變');
       },
     });
   }
@@ -312,7 +327,7 @@ export function mountGoals(env) {
     const box = field('proteinTargetG', perKg ? '蛋白質每公斤' : '蛋白目標', 'g', 'protein',
       numberInput(name, 'panel-proteinTargetG', { step: perKg ? '0.1' : '1' }));
     const swap = () => {
-      const w = proteinWeight(body && body.weightKg, Number(draft.heightCm) || null);
+      const w = proteinWeight(usedKg(), Number(draft.heightCm) || null);
       if (!perKg) {
         if (!w) { toast('還沒有體重紀錄，先用克數填。', 'alert'); return; }
         if (Number(draft.proteinTargetG) > 0) draft.proteinPerKg = String(Math.round(Number(draft.proteinTargetG) / w * 100) / 100);
@@ -323,6 +338,11 @@ export function mountGoals(env) {
     const mode = (text, on, testid) => el('button', {
       type: 'button', 'aria-pressed': on ? 'true' : 'false', dataset: { testid }, onclick: on ? null : swap,
     }, text);
+    if (perKg) {
+      box.appendChild(el('label', { class: 'check-row auto-row' },
+        el('input', { type: 'checkbox', checked: auto, dataset: { testid: 'protein-auto' }, onchange: (ev) => { auto = ev.target.checked; needDoctor = []; doctorOk = false; refresh(); env.bar.refresh(); } }),
+        el('span', null, '跟著體重自動更新', el('small', null, '每次記體重，就用最近一次的體重重算當天的蛋白質目標，不管哪台機器。過去的日子不會變。'))));
+    }
     box.appendChild(el('span', { class: 'multi wide is-two' }, mode('每公斤幾克', perKg, 'protein-perkg'), mode('直接填克數', !perKg, 'protein-grams')));
     return box;
   }
@@ -348,7 +368,7 @@ export function mountGoals(env) {
         type: 'button', 'aria-pressed': Number(draft.kcalTargetBase) === rec.paces[id].kcal ? 'true' : 'false', dataset: { testid: `pace-${id}` },
         onclick: () => { set('kcalTargetBase', String(rec.paces[id].kcal)); draft.pace = id; draft.goalDate = ''; render(); },
       }, `${PACE[id].label} ${n0(rec.paces[id].kcal)}`))),
-      el('p', { class: 'field-hint' }, '按了會帶入熱量上限，存起來才生效。'));
+      el('p', { class: 'field-hint' }, '按了會帶入熱量上限，按「儲存」才生效。'));
   }
 
   function dateField() {
@@ -358,7 +378,7 @@ export function mountGoals(env) {
     }));
     hints.useDate = el('button', {
       type: 'button', class: 'link-btn', dataset: { testid: 'date-use' },
-      onclick: (ev) => { set('kcalTargetBase', ev.currentTarget.dataset.kcal); render(); toast('已帶入熱量上限，存起來才生效', 'info'); },
+      onclick: (ev) => { set('kcalTargetBase', ev.currentTarget.dataset.kcal); render(); toast('已帶入熱量上限，按「儲存」才生效', 'info'); },
     }, '把這個熱量帶入熱量上限');
     box.appendChild(hints.useDate);
     return box;
@@ -396,32 +416,29 @@ export function mountGoals(env) {
       ...rows,
       needDoctor.length ? el('label', { class: 'recap-tip check-row' },
         el('input', { type: 'checkbox', checked: doctorOk, dataset: { testid: 'goal-doctor' }, onchange: (ev) => { doctorOk = ev.target.checked; } }),
-        el('span', null, el('b', null, '這是醫師或營養師給我的數字'), el('br'), `${needDoctor.join('；')}。`)) : null,
-      el('div', { class: 'panel-btns' },
-        el('button', { type: 'button', class: 'btn-solid', dataset: { testid: 'goal-save' }, onclick: save }, '存起來')));
+        el('span', null, el('b', null, '這是醫師或營養師給我的數字'), el('br'), `${needDoctor.join('；')}。`)) : null);
   }
 
-  async function save(ev) {
-    const btn = ev.target;
-    btn.disabled = true;
+  // 回傳有沒有存成功：離開前選了「儲存」但沒存成，就留在這一頁。
+  async function save() {
     try {
       if (!loaded) await loadBody();
       const p = P();
       const { errors, patch, next } = draftProfile();
-      if (errors.length) { toast(errors[0], 'alert'); return; }
+      if (errors.length) { env.bar.fail(errors[0], ''); return false; }
       const rec = recommend(next, body, today);
       if (next.goalDate && next.goalDate !== p.goalDate) {
         const d = dateAdvice(next, body, rec, today);
-        if (!d.ok) { toast(`這個日期不能用。${d.text}`, 'alert'); return; }
+        if (!d.ok) { env.bar.fail(`這個日期不能用。${d.text}`, ''); return false; }
       }
-      const c = newProblems(p, next, body, today);
-      if (c.errors.length) { toast(c.errors[0], 'alert'); return; }
+      const c = newProblems(p, next, usedBody(), today);
+      if (c.errors.length) { env.bar.fail(c.errors[0], ''); return false; }
       if (c.doctor.length && !doctorOk) {
         needDoctor = c.doctor;
         render();
         host.querySelector('[data-testid="goal-doctor"]').scrollIntoView({ block: 'center' });
-        toast('有數字需要確認，請看「存起來」上面那一格', 'alert');
-        return;
+        env.bar.fail('有數字需要確認，請勾選最下面那一格再儲存', '');
+        return false;
       }
       if (next.kcalTargetBase !== p.kcalTargetBase) {
         patch.targetSource = rec.ok && isNum(next.kcalTargetBase) && next.kcalTargetBase === rec.targets.kcalTargetBase ? 'app' : 'manual';
@@ -430,11 +447,11 @@ export function mountGoals(env) {
       env.onSaved(await saveProfile(store, patch));
       resetDraft();
       render();
-      toast(c.warns.length ? `目標已更新。${c.warns[0]}` : '目標已更新', 'info');
+      env.bar.saved(c.warns.length ? `已儲存。${c.warns[0]}` : undefined);
+      return true;
     } catch (err) {
-      toast(`存不起來：${(err && err.message) || err}`, 'alert');
-    } finally {
-      btn.disabled = false;
+      env.bar.fail(err);
+      return false;
     }
   }
 
@@ -444,16 +461,30 @@ export function mountGoals(env) {
     if (!env.unread()) host.appendChild(dataSection());
     host.appendChild(goalsSection());
     if (!env.unread()) refresh();
+    env.bar.edit('goals', env.unread() ? null : {
+      changed: () => stamp() !== was, save, cancel: () => { resetDraft(); render(); }, ids: ['goal-cancel', 'goal-save'],
+    });
+    env.onIncomplete();
+  }
+
+  // 基本資料或熱量上限還沒填。懷孕、未滿 18 歲這些系統不給熱量建議的人，留空是正常的。
+  function incomplete() {
+    if (env.unread()) return false;
+    const p = P();
+    if (missingAnswers(p).length) return true;
+    if (isNum(p.kcalTargetBase) || !loaded) return false;
+    const rec = recommend(p, body, today);
+    return !rec.ok || rec.targets.kcalTargetBase !== null;
   }
 
   async function start() {
     if (env.unread()) return;
     try { await loadBody(); } catch (err) { bodyError = true; }
     // 已經開始打字就不重畫，只更新說明，免得游標跳走。
-    if (host.contains(document.activeElement)) refresh(); else render();
+    if (host.contains(document.activeElement)) { refresh(); env.onIncomplete(); } else render();
   }
 
   function reset() { resetDraft(); render(); start(); }
   reset();
-  return { host, reset };
+  return { host, reset, incomplete };
 }

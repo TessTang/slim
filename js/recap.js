@@ -8,6 +8,7 @@ import { primaryOf, trendOf, machinesOf, bodyFrom } from './machines.js';
 import { ageOf, bmiOf, checkTargets, has, isMinor, recommend } from './targets.js';
 import { checkCtx } from './panel-goals.js';
 import { profileOn } from './snapshot.js';
+import { periodDates } from './period.js';
 
 export const STEP = 100;
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -36,11 +37,11 @@ function pickSource(profile, metrics, today, skip, need) {
   return ids.find((id) => [0, 1].every((n) => meanWeight(metrics, id, windowOf(today, n), skip).n >= need)) || null;
 }
 
-const skipDays = (profile, days) => new Set(profile.trackPeriod ? days.filter((d) => d.period).map((d) => d.date) : []);
+const skipDays = (profile, days, today) => (profile.trackPeriod ? periodDates(profile, days, today) : new Set());
 
 export function weekStats(profile, days, metrics, today) {
   const w = windowOf(today, 0);
-  const skip = skipDays(profile, days);
+  const skip = skipDays(profile, days, today);
   const both = pickSource(profile, metrics, today, skip, 1);
   const source = both || [trendOf(profile), primaryOf(profile)].find((id) => meanWeight(metrics, id, w, skip).n) || null;
   const now = source ? meanWeight(metrics, source, w, skip).kg : null;
@@ -88,7 +89,7 @@ export function adviceFor(profile, days, metrics, today) {
   if (age === null || age < 14) return null;
   if (p.adviceAt && since(p.adviceAt) < 14) return null;
 
-  const skip = skipDays(p, days);
+  const skip = skipDays(p, days, today);
   const source = pickSource(p, metrics, today, skip, 2);
   const pct = source ? weeklyPct(metrics, source, today, 0, skip) : null;
   if (pct === null) return null;
