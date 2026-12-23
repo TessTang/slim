@@ -263,6 +263,7 @@ async function mountScreen() {
     setDate,
     navigate,
     refresh: () => mountScreen(),
+    onProfileSaved: (profile) => { app.profile = profile; },   // 畫面自己存了設定（每週回顧），不必整頁重掛
     params: app.params,
   };
 

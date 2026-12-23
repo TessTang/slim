@@ -2,7 +2,8 @@
 // 契約：.claude/architecture.md §2 store、§3 nutrition、§4 ui、§5 畫面。
 import { MEALS, EXTRA_KEYS, copyDayItem, foodIdentityKey } from '../schema.js';
 import { machineName } from '../machines.js';
-import { profileOn, stampTargets } from '../snapshot.js';
+import { profileOn, stampTargets, saveProfile } from '../snapshot.js';
+import { recapDue, weekStats, adviceFor } from '../recap.js';
 import {
   dayTotals, mealTotals, kcalCeiling, macroTargets, bandSide, carbSharePct, proteinGap,
   CARDIO_REFUND, scaleFood, addDays, todayKey, foodFromPortion, allowedBasis,
@@ -43,6 +44,7 @@ export default {
     // 所以跟 editing 一起歸零（openEdit 會重設）。
     let editBasis = null;
     let alive = true;
+    let recap = null;         // { stats, advice }，每 7 天出現一次
     const isToday = () => ctx.date === todayKey(ctx.profile, new Date());
 
     function scroller() {
@@ -103,6 +105,7 @@ export default {
       const root = E('div', { style: { background: TK.paper, color: TK.ink, fontFamily: SANS, minHeight: '100%' } });
 
       root.appendChild(header(lastMetric, ctx.date));
+      if (recap) root.appendChild(recapCard());
       if (show.num.length) root.appendChild(readouts(tracks, show.num, toggle));
       if (show.bar.length) root.appendChild(gauges(tracks, show.bar, toggle));
       if (expanded && show.visible.includes(expanded)) {
@@ -125,6 +128,59 @@ export default {
       root.appendChild(footer());
       if (editing) root.appendChild(editSheet());
       return root;
+    }
+
+    // ---------- 每週回顧 ----------
+    async function loadRecap() {
+      if (!isToday() || !recapDue(ctx.profile, ctx.date)) return;
+      const from = addDays(ctx.date, -28);
+      const [days, metrics] = await Promise.all([ctx.store.listDays(from, ctx.date), ctx.store.listMetrics(from, ctx.date)]);
+      const stats = weekStats(ctx.profile, days, metrics, ctx.date);
+      if (!alive || stats.empty) return;
+      recap = { stats, advice: adviceFor(ctx.profile, days, metrics, ctx.date) };
+      render();
+    }
+
+    // 關掉或照建議改，都算看過這一次。改熱量會重新起算 2 週。
+    async function closeRecap(ev, newKcal) {
+      ev.target.disabled = true;
+      const patch = { recapSeenAt: ctx.date };
+      if (recap.advice) patch.adviceAt = ctx.date;
+      if (newKcal) Object.assign(patch, { kcalTargetBase: newKcal, targetsAt: ctx.date });
+      try {
+        ctx.profile = await saveProfile(ctx.store, patch);
+      } catch (err) {
+        ev.target.disabled = false;
+        notSaved(err);
+        return;
+      }
+      if (ctx.onProfileSaved) ctx.onProfileSaved(ctx.profile);
+      recap = null;
+      if (newKcal) { day = await ctx.store.getDay(ctx.date); toast(`熱量上限改成 ${n0(newKcal)} kcal`, 'info'); }
+      render();
+    }
+
+    function recapCard() {
+      const { stats: s, advice } = recap;
+      const cell = (title, big, unit, more) => E('div', { class: 'recap-cell' },
+        E('span', {}, title), E('b', { class: 'mono' }, big), unit ? E('small', {}, ` ${unit}`) : null,
+        more ? E('small', { class: 'is-line' }, more) : null);
+      const days = (v) => (v === null ? ['—', ''] : [String(v), '天']);
+      const delta = s.deltaKg === null ? (s.weightKg === null ? '這週沒有量' : '上週沒有量，還不能比')
+        : Math.abs(s.deltaKg) < 0.05 ? '跟上週一樣' : `比上週${s.deltaKg < 0 ? '少' : '多'} ${n1(Math.abs(s.deltaKg))} kg`;
+      return E('div', { class: 'recap', dataset: { testid: 'recap' }, style: card({ padding: '14px 16px' }) },
+        E('div', { class: 'recap-head' }, E('strong', {}, '這 7 天'),
+          E('button', { type: 'button', class: 'recap-x', 'aria-label': '關閉回顧', dataset: { testid: 'recap-close' }, onclick: (ev) => closeRecap(ev) }, '✕')),
+        E('div', { class: 'recap-src' }, `${fmt.dateShort(s.from)} 到 ${fmt.dateShort(s.to)}，有記食物 ${s.logged} 天`),
+        E('div', { class: 'recap-grid' },
+          cell('平均體重', s.weightKg === null ? '—' : n1(s.weightKg), s.weightKg === null ? '' : 'kg', delta),
+          cell('熱量在範圍內', ...days(s.kcalIn), s.kcalIn === null ? noGoalText(ctx.profile) : ''),
+          cell('蛋白質達標', ...days(s.proteinHit), s.proteinHit === null ? noGoalText(ctx.profile) : ''),
+          cell('運動', String(s.cardioDays), `天有氧，${s.resistanceDays} 天重訓`)),
+        advice ? E('div', { class: 'recap-tip', dataset: { testid: 'recap-advice' } }, advice.text,
+          advice.newKcal ? E('div', { class: 'recap-btns' },
+            E('button', { type: 'button', class: 'btn', dataset: { testid: 'recap-keep' }, onclick: (ev) => closeRecap(ev) }, '先不改'),
+            E('button', { type: 'button', class: 'btn-solid', dataset: { testid: 'recap-apply' }, onclick: (ev) => closeRecap(ev, advice.newKcal) }, `改成 ${n0(advice.newKcal)}`)) : null) : null);
     }
 
     // ---------- 頂部 ----------
@@ -925,6 +981,7 @@ export default {
     }
 
     render();
+    loadRecap();
 
     return function unmount() {
       alive = false;
