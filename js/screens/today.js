@@ -816,15 +816,16 @@ export default {
 
     // ---------- 飲水 ----------
     function waterBlock() {
-      const target = ctx.profile.waterTargetMl || 2000;
+      // 目標留空就只顯示喝了多少，不補一個預設值：需要限水的人看到 2000 會喝錯。
+      const target = Number(ctx.profile.waterTargetMl) || 0;
       const got = day.waterMl || 0;
       const pct = Math.min(100, target > 0 ? got / target * 100 : 0);
       return E('div', { style: card() },
         E('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
-          E('span', { dataset: { testid: 'water-readout' }, style: { fontFamily: MONO, fontSize: '16px' } }, `${n0(got)} / ${n0(target)} ml`),
-          E('span', { style: { fontSize: '13px', color: got >= target ? TK.ink70 : TK.ink62 } },
-            got >= target ? '已達標' : `還差 ${n0(target - got)} ml`)),
-        E('div', { style: { height: '12px', background: TK.cardSunk, marginTop: '10px', borderRadius: '999px', boxShadow: SUNK } },
+          E('span', { dataset: { testid: 'water-readout' }, style: { fontFamily: MONO, fontSize: '16px' } }, target ? `${n0(got)} / ${n0(target)} ml` : `${n0(got)} ml`),
+          E('span', { style: { fontSize: '13px', color: target && got >= target ? TK.ink70 : TK.ink62 } },
+            !target ? '沒有設目標' : got >= target ? '已達標' : `還差 ${n0(target - got)} ml`)),
+        !target ? null : E('div', { style: { height: '12px', background: TK.cardSunk, marginTop: '10px', borderRadius: '999px', boxShadow: SUNK } },
           E('div', { style: { height: '12px', width: `${pct}%`, background: TK.accent, borderRadius: '999px' } })),
         E('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
           ...WATER_STEPS.map((ml) => E('button', {

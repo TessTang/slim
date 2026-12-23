@@ -279,7 +279,8 @@ export default {
         E('div', { style: { fontSize: '15px', fontWeight: '700', color: TK.alertInk } }, '肌肉量下降 ' + drop.delta + ' kg'),
         E('div', { style: { fontSize: '14px', lineHeight: '1.75', color: TK.ink, marginTop: '4px' } },
           where + '：' + drop.from.date + ' ' + kg(drop.from.muscleKg) + ' → ' + drop.to.date + ' ' + kg(drop.to.muscleKg) +
-          '。不管體重掉得多漂亮，先把熱量拉回去、蛋白吃滿 ' + (ctx.profile.proteinTargetG || 99) + ' g。要減的是脂肪，肌肉一公斤都不能掉。'));
+          '。不管體重掉得多漂亮，先把熱量拉回去、蛋白吃滿'
+          + (ctx.profile.proteinTargetG ? ' ' + ctx.profile.proteinTargetG + ' g' : '') + '。要減的是脂肪，肌肉一公斤都不能掉。'));
     }
 
     function metricTable(rows, metric) {
