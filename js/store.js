@@ -84,11 +84,13 @@ export function createLocalStore(storageArg) {
   const storage = usableStorage(storageArg);
 
   const read = (key, fallback) => {
+    const raw = storage.getItem(key);
+    if (!raw) return fallback;
+    // 有內容卻解不開，不可以當成「沒有資料」：下一次存檔會用空的蓋掉全部日期。
     try {
-      const raw = storage.getItem(key);
-      return raw ? JSON.parse(raw) : fallback;
+      return JSON.parse(raw);
     } catch (err) {
-      return fallback;
+      throw new Error('這台裝置上的資料讀不出來，所以沒有動它。');
     }
   };
   const write = (key, value) => { storage.setItem(key, JSON.stringify(value)); };
