@@ -194,7 +194,7 @@ function openDataPanel() {
       renderChrome();
       mountScreen();
     },
-    onAuthChanged: () => location.reload(),
+    onAuthChanged: () => { markSignIn(); location.reload(); },
   });
 }
 
@@ -305,7 +305,37 @@ function renderBanner() {
 }
 
 // 登入頁。只有「有 Firebase 設定但還沒登入」時才會走到這裡。
+// 確認帳號的時候掛出識別證（取代原本那張「正在確認你的帳號」）。
+// 名字要等帳號確認好才知道，所以記住這台裝置上一次是誰，先寫上去；登出就忘掉。
+const BADGE_WHO = 'slim:badgeWho';
+let badge = null;
+function startBadge() {
+  if (badge) return;
+  let who = {};
+  try { who = JSON.parse(localStorage.getItem(BADGE_WHO)) || {}; } catch (err) { /* 沒記過，或無痕模式 */ }
+  badge = openBadge({ name: who.name, photoUrl: who.photo, locked: true, caption: '正在確認你的帳號' });
+}
+// 帳號確認好了：可以拉下來了。回的 Promise 等到使用者拉開才完成。
+// now＝不等人，馬上收（要改顯示登入、名單外這些畫面）。沒有掛出來就什麼都不做。
+function endBadge(now) {
+  if (!badge) return Promise.resolve();
+  const b = badge;
+  badge = null;
+  b.unlock();
+  if (now) b.close();
+  return b.closed;
+}
+function nameBadge(who) {
+  try { if (who) localStorage.setItem(BADGE_WHO, JSON.stringify(who)); else localStorage.removeItem(BADGE_WHO); } catch (err) { /* 無痕模式 */ }
+  if (badge && who) badge.setWho({ name: who.name, photoUrl: who.photo });
+}
+
+const JUST_SIGNED_IN = 'slim:justSignedIn';
+const markSignIn = () => { try { sessionStorage.setItem(JUST_SIGNED_IN, '1'); } catch (err) { /* 無痕模式 */ } };
+
 function showGate() {
+  endBadge(true);
+  nameBadge(null);   // 沒登入：不留上一個人的名字
   const gate = document.getElementById('gate');
   const btn = document.getElementById('gate-signin');
   const err = document.getElementById('gate-err');
@@ -330,6 +360,7 @@ function showGate() {
     btn.disabled = true;
     err.hidden = true;
     try {
+      markSignIn();   // 整頁跳轉去登入的話，回來時也認得
       await app.store.signIn();
       location.reload();
     } catch (e) {
@@ -342,6 +373,7 @@ function showGate() {
 
 // 登入了但不能用：不在名單，或還沒確認過就連不上。這時候一筆都不讀寫、不種起始資料。
 function stopCard(title, ...kids) {
+  endBadge(true);
   const host = document.getElementById('stop');
   clear(host);
   host.appendChild(el('div', { class: 'gate-card' },
@@ -442,7 +474,10 @@ window.addEventListener('hashchange', () => {
 // 現在每一步各自兜底，最壞的情況是本機模式加一條橫幅。
 (async function boot() {
   // 名單還沒問到之前不閃出使用頁面。很快就好的話不必顯示。
-  const waiting = setTimeout(() => stopCard('確認中', el('p', { class: 'gate-p' }, '正在確認你的帳號。')), 500);
+  // 確認帳號要等的時候掛出識別證。很快就好的話不必顯示；剛按了登入就一定顯示。
+  let signedIn = false;
+  try { signedIn = sessionStorage.getItem(JUST_SIGNED_IN) === '1'; sessionStorage.removeItem(JUST_SIGNED_IN); } catch (err) { /* 無痕模式 */ }
+  const waiting = setTimeout(startBadge, signedIn ? 0 : 500);
   try {
     app.store = await createStore();
   } catch (err) {
@@ -506,8 +541,11 @@ window.addEventListener('hashchange', () => {
     return;
   }
 
+  if (uid) nameBadge({ name: badgeName(app.profile, app.store.user), photo: app.store.user.photoURL || '' });
+
   // 站長自己就是資料的保管人，不用同意自己。
   if (uid && !owner && !app.profileUnread && needsConsent(app.profile)) {
+    await endBadge();
     app.profile = await askConsent();
     document.getElementById('stop').hidden = true;
   }
@@ -522,6 +560,7 @@ window.addEventListener('hashchange', () => {
         el('button', { type: 'button', class: 'gate-btn', dataset: { testid: 'stop-retry' }, onclick: () => location.reload() }, '再試一次'));
       return;
     }
+    await endBadge();
     app.profile = await new Promise((done) => { openOnboard({ store: app.store, profile: app.profile, body, today: today(), onDone: done }); });
   } else if (uid && !owner && app.profileUnread) {
     stopCard('暫時連不上', el('p', { class: 'gate-p' }, '讀不到你的設定。請確認網路，再試一次。'),
@@ -534,12 +573,11 @@ window.addEventListener('hashchange', () => {
   })();
   if (app.date > today()) app.date = today();
   app.screenId = readHash();
-  // 帳號確認好了：先亮出識別證 3 秒。畫面同時在底下準備，不多等。
-  if (uid) openBadge({ name: badgeName(app.profile, app.store.user), photoUrl: app.store.user.photoURL });
   document.getElementById('app').hidden = false;
   renderChrome();
   renderBanner();
   await mountScreen();
+  endBadge();   // 頁面在底下準備好了：現在把識別證往下拉，畫面就跟著滑開
 
   try {
     const seeded = owner ? await seedIfEmpty(app.store) : {};

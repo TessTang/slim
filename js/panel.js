@@ -611,7 +611,7 @@ export function openPanel(ctx) {
       el('div', { class: 'panel-btns' },
         el('button', {
           type: 'button', class: 'btn', dataset: { testid: 'name-preview' },
-          onclick: () => openBadge({ name: badgeName({ nickname: cleanNickname(nick === null ? nickNow() : nick) }, store.user), photoUrl: store.user.photoURL, hold: true }),
+          onclick: () => openBadge({ name: badgeName({ nickname: cleanNickname(nick === null ? nickNow() : nick) }, store.user), photoUrl: store.user.photoURL, leaveText: '往下拉識別證，或點這裡關閉' }),
         }, '看我的識別證')));
   }
 

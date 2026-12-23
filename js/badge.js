@@ -14,6 +14,7 @@ const DT = 1 / 120;
 const BADGE_INV_MASS = 0.25;   // 證件比繩子重，繩子拉不太動它
 const FLIP_DEAD = 260;     // 水平速度超過這個才開始轉
 const NUDGE_EVERY = 2.6;   // 秒，沒人碰的時候輕推一下
+const SLIDE_MS = 420;      // 整個畫面往下滑開要多久
 
 // 識別證上的名字：自己取的 → Google 帳號的名字 → Email @ 前面那一段。
 export function badgeName(profile, user) {
@@ -70,6 +71,9 @@ export function createSim({ width, height, still = false }) {
   sim.center = () => ({ x: (top.x + bottom.x) / 2, y: (top.y + bottom.y) / 2 });
   sim.angle = () => Math.atan2(bottom.x - top.x, bottom.y - top.y);   // 垂直掛著是 0
   sim.showsBack = () => Math.cos(sim.phi) < 0;
+  // 手把證件拉到比「垂直掛著的最低點」還低多少：這一段就是整個畫面被拉下來的距離。往旁邊甩不算。
+  sim.reach = ropeLen + bh / 2;
+  sim.pulled = () => (sim.grab ? Math.max(0, sim.grab.y - anchor.y - sim.reach) : 0);
 
   sim.step = () => {
     const before = sim.center().x;
@@ -82,7 +86,7 @@ export function createSim({ width, height, still = false }) {
     if (sim.grab) {
       // 手拉得再遠，證件也只能到繩子拉直的地方。
       const c = sim.center();
-      const reach = ropeLen + bh / 2;
+      const { reach } = sim;
       const gx = sim.grab.x - anchor.x; const gy = sim.grab.y - anchor.y;
       const far = Math.max(1, Math.hypot(gx, gy) / reach);
       const dx = (anchor.x + gx / far - c.x) * 0.4; const dy = (anchor.y + gy / far - c.y) * 0.4;
@@ -239,26 +243,45 @@ function loadPhoto(url) {
   });
 }
 
-// 顯示識別證。ms 到了自己收起來並 resolve；hold＝一直留著，按「關閉」才走（設定頁的預覽）。
-// 手還抓著的時候不收，放開之後再等一下。
-export function openBadge({ name, photoUrl, ms = 3000, hold = false }) {
+// 顯示識別證。回 { closed, close(), unlock(), setWho({ name, photoUrl }) }。
+// 沒有時間限制：抓著證件往下拉，整個畫面跟著被拉下來；拉過門檻放手就滑開，露出底下的頁面。
+// 不方便拖的人按下面那顆鈕（或 Enter、Esc）也能走。
+//   locked：帳號還沒確認好，先不能走，等外面叫 unlock()。
+//   leaveText：那顆鈕上的字。
+export function openBadge({ name = '', photoUrl = '', locked = false, caption = '', leaveText = '往下拉識別證，或點這裡進入' } = {}) {
   const old = document.getElementById('slim-badge');
   if (old) old.remove();
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const canvas = el('canvas', { 'aria-hidden': 'true' });
-  const root = el('div', { id: 'slim-badge', class: 'badge-root', dataset: { testid: 'badge' } },
-    canvas, el('p', { class: 'badge-hi', role: 'status' }, `${name}，歡迎`));
+  const hi = el('p', { class: 'badge-hi', role: 'status' });
+  const leave = el('button', { type: 'button', class: 'btn badge-leave', hidden: locked, dataset: { testid: 'badge-leave' }, onclick: () => close() },
+    el('span', { class: 'badge-arrow', 'aria-hidden': 'true' }, '↓'), leaveText);
+  const root = el('div', { id: 'slim-badge', class: 'badge-root', dataset: { testid: 'badge' } }, canvas, hi, leave);
   const ctx = canvas.getContext('2d');
-  const who = { name, photo: null, bars: barsOf(name) };
+  const who = { name: '', photo: null, bars: [] };
+  let offset = 0;        // 畫面被拉下來幾 px
   let C = null;
   let sim = null;
   let raf = 0;
   let last = 0;
   let acc = 0;
-  let timer = null;
   let done = false;
   let finish;
   const closed = new Promise((r) => { finish = r; });
+
+  // 名字可以晚一點才知道：確認帳號的時候先掛出來，確認好再寫上名字。
+  function setWho(next, text) {
+    who.name = next.name || '訪客';
+    who.bars = barsOf(who.name);
+    hi.textContent = text || `${who.name}，歡迎`;
+    const url = next.photoUrl || '';
+    if (url !== who.url) {
+      who.url = url;
+      who.photo = null;
+      loadPhoto(url).then((img) => { if (who.url === url) { who.photo = img; if (!done && still && sim) draw(ctx, sim, C, who); } });
+    }
+    if (sim && still) draw(ctx, sim, C, who);
+  }
 
   function size() {
     const w = root.clientWidth || window.innerWidth; const h = root.clientHeight || window.innerHeight;
@@ -276,29 +299,45 @@ export function openBadge({ name, photoUrl, ms = 3000, hold = false }) {
     last = now;
     for (; acc >= DT; acc -= DT) sim.step();
     draw(ctx, sim, C, who);
+    if (!done) pullPage(locked ? 0 : sim.pulled());
   }
+  function pullPage(px) {
+    if (px === offset) return;
+    offset = px;
+    root.style.transform = px ? `translateY(${px}px)` : '';
+  }
+  const farEnough = () => offset > Math.min(150, sim.height * 0.18);
 
   function close() {
-    if (done) return;
+    if (done || locked) return;
     done = true;
-    clearTimeout(timer);
-    cancelAnimationFrame(raf);
-    window.removeEventListener('resize', size);
     window.removeEventListener('keydown', onKey, true);
-    root.classList.add('is-out');
-    setTimeout(() => { root.remove(); finish(); }, 260);
+    root.classList.add('is-leaving');   // 開始滑走：用 CSS 的轉場，之後不能再抓
+    root.style.transform = '';
+    root.classList.add('is-down');
+    setTimeout(() => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', size);
+      root.remove();
+      finish();
+    }, SLIDE_MS);
+  }
+  function unlock() {
+    locked = false;
+    leave.hidden = false;
   }
   function onKey(ev) {
     if (ev.key !== 'Escape' && ev.key !== 'Enter') return;
     ev.preventDefault(); ev.stopImmediatePropagation();
     close();
   }
-  const later = (wait) => { clearTimeout(timer); if (!hold) timer = setTimeout(() => (sim.grab ? later(400) : close()), wait); };
 
-  const point = (ev) => { const r = canvas.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
+  // 畫面被拉下來時 canvas 也跟著移動，所以用沒被拉之前的位置算：手在螢幕上的位置減掉已經拉下來的距離。
+  const point = (ev) => ({ x: ev.clientX, y: ev.clientY - offset });
   canvas.addEventListener('pointerdown', (ev) => {
     const p = point(ev);
-    if (still || !sim.hit(p.x, p.y)) return;
+    if (still || done || !sim.hit(p.x, p.y)) return;
+    root.classList.add('is-held');   // 拖的時候畫面要立刻跟手，不要轉場
     ev.preventDefault();
     const c = sim.center();
     sim.grab = { x: c.x, y: c.y, ox: c.x - p.x, oy: c.y - p.y };
@@ -306,20 +345,23 @@ export function openBadge({ name, photoUrl, ms = 3000, hold = false }) {
   });
   canvas.addEventListener('pointermove', (ev) => {
     if (!sim.grab) return;
-    const p = point(ev);
-    sim.grab.x = p.x + sim.grab.ox; sim.grab.y = p.y + sim.grab.oy;
+    sim.grab.x = ev.clientX + sim.grab.ox; sim.grab.y = ev.clientY + sim.grab.oy;
   });
-  const drop = () => { if (sim.grab) { sim.grab = null; later(900); } };
+  const drop = () => {
+    if (!sim.grab) return;
+    const go = farEnough();
+    sim.grab = null;
+    root.classList.remove('is-held');
+    if (go) close(); else pullPage(0);   // 沒拉夠就彈回去
+  };
   canvas.addEventListener('pointerup', drop);
   canvas.addEventListener('pointercancel', drop);
 
-  if (hold) root.appendChild(el('button', { type: 'button', class: 'btn badge-close', dataset: { testid: 'badge-close' }, onclick: close }, '關閉'));
   document.body.appendChild(root);
+  setWho({ name, photoUrl }, caption);
   size();
   window.addEventListener('resize', size);
   window.addEventListener('keydown', onKey, true);
   if (!still) raf = requestAnimationFrame(frame);
-  later(ms);
-  loadPhoto(photoUrl).then((img) => { who.photo = img; if (!done && still) draw(ctx, sim, C, who); });
-  return { closed, close };
+  return { closed, close, unlock, setWho };
 }

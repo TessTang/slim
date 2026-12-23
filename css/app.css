@@ -978,11 +978,19 @@ table.data.ref.is-grid th, table.data.ref.is-grid td { padding-left: 5px; paddin
 .panel-confirm .period-date input { background: var(--card); }
 
 /* 進入時的掛繩識別證 */
-.badge-root { position: fixed; inset: 0; z-index: 90; background: var(--paper); transition: opacity .25s ease; overflow: hidden; }
-.badge-root.is-out { opacity: 0; pointer-events: none; }
+.badge-root { position: fixed; inset: 0; z-index: 90; background: var(--paper); transition: transform .42s cubic-bezier(.4, 0, .8, .4); overflow: hidden; box-shadow: 0 -12px 28px rgba(31, 45, 61, .25); }
+.badge-root.is-held { transition: none; }           /* 手拉著的時候立刻跟手 */
+.badge-root.is-leaving { pointer-events: none; }
+.badge-root.is-down { transform: translateY(105%); }   /* 整個畫面往下滑開，露出底下的頁面 */
 .badge-root canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .badge-hi {
-  position: absolute; left: 0; right: 0; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); margin: 0;
+  position: absolute; left: 0; right: 0; bottom: calc(92px + env(safe-area-inset-bottom, 0px)); margin: 0;
   text-align: center; font-size: var(--fs-body); color: var(--ink-70); pointer-events: none;
 }
-.badge-close { position: absolute; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); width: auto; min-height: var(--tap-min); padding: 0 28px; }
+.badge-leave {
+  position: absolute; left: 50%; bottom: calc(28px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 32px); min-height: var(--tap-min); padding: 0 22px; font-size: var(--fs-base);
+}
+.badge-arrow { display: inline-block; margin-right: 8px; font-weight: 700; animation: badge-bob 1.2s ease-in-out infinite; }
+@keyframes badge-bob { 50% { transform: translateY(5px); } }
+@media (prefers-reduced-motion: reduce) { .badge-arrow { animation: none; } .badge-root { transition: none; } }
