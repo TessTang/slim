@@ -5,7 +5,7 @@
 
 import { addDays, dayTotals, diffDays, kcalCeiling } from './nutrition.js';
 import { primaryOf, trendOf, machinesOf, bodyFrom } from './machines.js';
-import { bmiOf, checkTargets, has, recommend } from './targets.js';
+import { ageOf, bmiOf, checkTargets, has, isMinor, recommend } from './targets.js';
 import { checkCtx } from './panel-goals.js';
 import { profileOn } from './snapshot.js';
 
@@ -79,6 +79,7 @@ export function adviceFor(profile, days, metrics, today) {
   // 只給採用 App 算出數字的人；手動填的、醫師給的、留空的都不給。
   if (p.targetSource !== 'app' || !isNum(p.kcalTargetBase)) return null;
   if (['pregnant', 'lactating', 'eatingDisorder', 'diabetes'].some((c) => has(p, c))) return null;
+  if (isMinor(ageOf(p, today))) return null;   // 成人的調整方式不適用
   const body = bodyFrom(metrics, p);
   const bmi = bmiOf(body.weightKg, p.heightCm);
   if (bmi !== null && bmi < 18.5) return null;
