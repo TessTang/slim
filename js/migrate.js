@@ -17,6 +17,7 @@ export function legacyPatch(profile, nowIso) {
     sex: 'female',              // 舊版固定用這個值，畫面與報告都照它算
     carbPctLo: CARB_PCT_LO,
     carbPctHi: CARB_PCT_HI,
+    waterTargetMl: 2000,        // 舊版沒設過飲水目標的人看到的是這個值
     goal: 'cut',                // 舊版的提示詞與文案一律是減脂
     targetSource: 'manual',     // 手動設定：不會收到熱量調整建議，也不會被建議值換掉
     onboardedAt: nowIso,
