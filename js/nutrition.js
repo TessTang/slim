@@ -373,16 +373,21 @@ export function waistToHeight(metric, profile) {
 // 一天算不算「有記錄」：以有沒有吃東西為準（count > 0）。
 // 沒吃東西的那天不可以進平均的分母，否則休假沒打卡就會被算成「那天只吃了 0 kcal」，
 // 平均攝取整個被拉低，而那正是她最常拿來對照的數字。
-export function periodSummary(profile, days, metrics) {
+export function periodSummary(current, days, metrics) {
   const list = (Array.isArray(days) ? days : []).slice()
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
   const rows = [];
   for (const day of list) {
     const totals = dayTotals(day);
+    // 每一天用它自己當時的目標（見 snapshot.js），沒有存的用現在的。
+    const profile = day.targets ? { ...current, ...day.targets } : current;
     const ceiling = kcalCeiling(profile, day);
     const macro = macroTargets(profile, day);
-    rows.push({ date: day.date, day, totals, ceiling, macro, logged: totals.count > 0 });
+    rows.push({
+      date: day.date, day, totals, ceiling, macro, logged: totals.count > 0,
+      proteinTarget: Number(profile && profile.proteinTargetG) || null,
+    });
   }
 
   const eaten = rows.filter((r) => r.logged);
@@ -390,9 +395,12 @@ export function periodSummary(profile, days, metrics) {
   const sum = (pick) => eaten.reduce((a, r) => a + (Number(pick(r)) || 0), 0);
   const avg = (pick) => (n ? r2(sum(pick) / n) : 0);
 
-  const protTarget = Number(profile && profile.proteinTargetG) || 0;
-  const kcalSet = !!(Number(profile && profile.kcalTargetBase) || 0);
-  const carbDays = (side) => (macroTargets(profile, null).carb.lo !== null
+  // 現在有設，或那段期間裡有任何一天設過，才算達標天數。
+  const withKcal = eaten.filter((r) => r.ceiling.ceiling !== null);
+  const withProt = eaten.filter((r) => r.proteinTarget);
+  const protSet = withProt.length > 0 || !!(current && current.proteinTargetG);
+  const kcalSet = withKcal.length > 0 || !!(current && current.kcalTargetBase);
+  const carbDays = (side) => (eaten.some((r) => r.macro.carb.lo !== null) || macroTargets(current, null).carb.lo !== null
     ? eaten.filter((r) => bandSide(r.totals.carb, r.macro.carb.lo, r.macro.carb.hi) === side).length : null);
   const sodiumDays = eaten.filter((r) => r.totals.sodium !== null);
 
@@ -414,13 +422,13 @@ export function periodSummary(profile, days, metrics) {
         ? r2(sodiumDays.reduce((a, r) => a + r.totals.sodium, 0) / sodiumDays.length)
         : null,
       waterMl: avg((r) => r.day.waterMl),
-      ceiling: kcalSet ? avg((r) => r.ceiling.ceiling) : null,
+      ceiling: withKcal.length ? r2(withKcal.reduce((a, r) => a + r.ceiling.ceiling, 0) / withKcal.length) : (kcalSet ? 0 : null),
     },
     // 達標天數。分母一律是 loggedDays（沒吃的那天不算成功也不算失敗）。
     hit: {
       // 沒有設目標的那一項是 null，不是 0 天。
-      kcal: kcalSet ? eaten.filter((r) => r.totals.kcal <= r.ceiling.ceiling).length : null,
-      protein: protTarget > 0 ? eaten.filter((r) => r.totals.protein >= protTarget).length : null,
+      kcal: kcalSet ? withKcal.filter((r) => r.totals.kcal <= r.ceiling.ceiling).length : null,
+      protein: protSet ? withProt.filter((r) => r.totals.protein >= r.proteinTarget).length : null,
       carbIn: carbDays('in'),
       carbUnder: carbDays('under'),
       carbOver: carbDays('over'),

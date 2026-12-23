@@ -156,7 +156,7 @@ export function renderPeriodReport(data) {
   drawKcalChart(ctx, PAD, y, summary, data.todayDate);
   y += H_CHART + GAP;
 
-  drawProteinChart(ctx, PAD, y, profile, summary, data.todayDate);
+  drawProteinChart(ctx, PAD, y, summary, data.todayDate);
   drawCarbChart(ctx, PAD + HALF + GAP, y, summary, data.todayDate);
   y += H_CHART + GAP;
 
@@ -207,7 +207,9 @@ function drawSummary(ctx, x, y, { profile, summary, tdee }) {
   const s = summary || { avg: {}, hit: {}, cardio: {} };
   const p = profile || {};
   const logged = s.loggedDays || 0;
-  const protTarget = n0(p.proteinTargetG);
+  // 期間內改過目標就寫出範圍，不拿現在的數字代表過去。
+  const prot = (s.days || []).map((r) => r.proteinTarget).filter(Boolean);
+  const protSpan = prot.length ? [...new Set([Math.min(...prot), Math.max(...prot)])].map(n0).join('~') : (n0(p.proteinTargetG) || '');
 
   const wt = s.weight;
   const weightBig = wt ? `${wt.deltaKg > 0 ? '+' : ''}${n1(wt.deltaKg)}` : '—';
@@ -220,7 +222,7 @@ function drawSummary(ctx, x, y, { profile, summary, tdee }) {
     { label: '平均熱量', big: thou(s.avg.kcal), unit: 'kcal',
       sub: s.avg.ceiling ? `上限平均 ${thou(s.avg.ceiling)}` : '', color: TK.accentInk },
     { label: '平均蛋白', big: String(n0(s.avg.protein)), unit: 'g',
-      sub: protTarget ? `目標 ${protTarget} g` : '', color: TK.ink },
+      sub: protSpan ? `目標 ${protSpan} g` : '', color: TK.ink },
     { label: '平均碳水', big: String(n0(s.avg.carb)), unit: 'g',
       sub: s.carbSharePct === null ? '' : `佔總熱量 ${n1(s.carbSharePct)}%`, color: TK.ink },
     { label: '平均脂肪', big: String(n0(s.avg.fat)), unit: 'g',
@@ -437,14 +439,14 @@ function drawKcalChart(ctx, x, y, summary, todayDate) {
 }
 
 /* ── 區三之一 · 每日蛋白 ── */
-function drawProteinChart(ctx, x, y, profile, summary, todayDate) {
+function drawProteinChart(ctx, x, y, summary, todayDate) {
   const rows = (summary && summary.days) || [];
-  const target = Number(profile && profile.proteinTargetG) || 0;
+  const target = rows.some((r) => r.proteinTarget) ? 1 : 0;
   const plot = chartFrame(ctx, x, y, HALF, '每 日 蛋 白', target > 0 ? '虛線是目標下限' : '沒有設目標');
   drawBars(ctx, plot, {
     dates: rows.map((r) => r.date),
     values: rows.map((r) => (r.logged ? r.totals.protein : null)),
-    limits: target > 0 ? rows.map(() => target) : null,
+    limits: target > 0 ? rows.map((r) => r.proteinTarget) : null,
     limitIsFloor: true,
     unit: 'g',
     fill: TK.accent2,

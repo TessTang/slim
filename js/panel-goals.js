@@ -8,6 +8,7 @@ import { refButton } from './reflight.js';
 import { openOnboard } from './onboard.js';
 import { macroTargets, addDays } from './nutrition.js';
 import { bodyFrom } from './machines.js';
+import { saveProfile } from './snapshot.js';
 import {
   GOALS, ACTIVITY, PACE, CONDITIONS, PROTEIN_PER_KG, recommend, checkTargets, missingAnswers, cutBlock, ageOf,
   proteinWeight, goalWeightOf, weightForBodyFat, planForDate, weeksFor, basisOf, recheckReason, carbBand,
@@ -390,7 +391,7 @@ export function mountGoals(env) {
         patch.targetSource = rec.ok && isNum(next.kcalTargetBase) && next.kcalTargetBase === rec.targets.kcalTargetBase ? 'app' : 'manual';
       }
       if (TARGETS.some((k) => next[k] !== p[k])) { patch.targetsAt = today; patch.targetsBasis = basisOf(next, body, today); }
-      env.onSaved(await store.strict.setProfile(patch));
+      env.onSaved(await saveProfile(store, patch));
       resetDraft();
       render();
       toast(c.warns.length ? `目標已更新。${c.warns[0]}` : '目標已更新', 'info');

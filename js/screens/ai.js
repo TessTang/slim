@@ -9,6 +9,7 @@
 import { MEALS } from '../schema.js';
 import { el, clear, toast } from '../ui.js';
 import { dayTotals, addDays, measuredTdee, kcalCeiling, periodSummary } from '../nutrition.js';
+import { profileOn, stampTargets } from '../snapshot.js';
 import { renderDailyReport, ensureReportFont } from '../report-image.js';
 import { renderPeriodReport, ensurePeriodFont } from '../period-image.js';
 import {
@@ -745,7 +746,7 @@ export default {
       try {
         const { payload, items } = st.pending;
         const fresh = await ctx.store.strict.getDay(payload.date);
-        await ctx.store.strict.setDay(payload.date, withItems(fresh, payload.meal, items));
+        await ctx.store.strict.setDay(payload.date, stampTargets(withItems(fresh, payload.meal, items), ctx.profile));
         toast(`已寫入 ${items.length} 筆到 ${payload.date} 的${mealLabel(payload.meal)}。`, 'info');
         // 預覽要留著：旁邊那顆「存進食物庫」是獨立的一件事，清掉 pending 等於把它收走。
         // 改成記一個旗標——那顆鈕變灰，所以也不會按第二次寫兩遍。
@@ -884,8 +885,8 @@ export default {
           weightTextOf(st.date),
         ]);
         const data = {
-          date: st.date, profile: ctx.profile, day, totals,
-          ceiling: kcalCeiling(ctx.profile, day), photos: imgs, weightText,
+          date: st.date, profile: profileOn(ctx.profile, day), day, totals,
+          ceiling: kcalCeiling(profileOn(ctx.profile, day), day), photos: imgs, weightText,
         };
         await ensureReportFont(data);
         const canvas = renderDailyReport(data);

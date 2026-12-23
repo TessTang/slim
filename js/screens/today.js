@@ -2,6 +2,7 @@
 // 契約：.claude/architecture.md §2 store、§3 nutrition、§4 ui、§5 畫面。
 import { MEALS, EXTRA_KEYS, copyDayItem, foodIdentityKey } from '../schema.js';
 import { machineName } from '../machines.js';
+import { profileOn, stampTargets } from '../snapshot.js';
 import {
   dayTotals, mealTotals, kcalCeiling, macroTargets, bandSide, carbSharePct, proteinGap,
   CARDIO_REFUND, scaleFood, addDays, todayKey, foodFromPortion, allowedBasis,
@@ -77,7 +78,7 @@ export default {
         const fresh = await ctx.store.strict.getDay(ctx.date);
         mutate(fresh);
         fresh.updatedAt = new Date().toISOString();
-        day = await ctx.store.strict.setDay(ctx.date, fresh);
+        day = await ctx.store.strict.setDay(ctx.date, stampTargets(fresh, ctx.profile));
       } catch (err) {
         notSaved(err);
         render();
@@ -93,10 +94,11 @@ export default {
 
     function build() {
       const totals = dayTotals(day);
-      const ceil = kcalCeiling(ctx.profile, day);
-      const macro = macroTargets(ctx.profile, day);
+      const goals = profileOn(ctx.profile, day);   // 那一天自己的目標
+      const ceil = kcalCeiling(goals, day);
+      const macro = macroTargets(goals, day);
       const show = displayOf(ctx.profile);
-      const tracks = tracksOf(ctx.profile, day, totals);
+      const tracks = tracksOf(goals, day, totals);
       const toggle = (which) => { expanded = expanded === which ? null : which; render(); };
       const root = E('div', { style: { background: TK.paper, color: TK.ink, fontFamily: SANS, minHeight: '100%' } });
 
@@ -238,7 +240,7 @@ export default {
 
     const DETAIL = {
       kcal: (totals, x) => kcalDetail(totals, x.ceil),
-      protein: (totals) => proteinDetail(totals, ctx.profile, foods),
+      protein: (totals) => proteinDetail(totals, profileOn(ctx.profile, day), foods),
       carb: (totals, x) => carbDetail(totals, x.macro),
       fat: (totals, x) => fatDetail(totals, x.macro),
     };
@@ -570,7 +572,7 @@ export default {
         const fresh = await ctx.store.strict.getDay(target);
         fresh.meals[targetMeal] = (fresh.meals[targetMeal] || []).concat([copy]);
         fresh.updatedAt = new Date().toISOString();
-        await ctx.store.strict.setDay(target, fresh);
+        await ctx.store.strict.setDay(target, stampTargets(fresh, ctx.profile));
       } catch (err) {
         notSaved(err);
         return;
@@ -798,7 +800,7 @@ export default {
     // ---------- 飲水 ----------
     function waterBlock() {
       // 目標留空就只顯示喝了多少，不補一個預設值：需要限水的人看到 2000 會喝錯。
-      const target = Number(ctx.profile.waterTargetMl) || 0;
+      const target = Number(profileOn(ctx.profile, day).waterTargetMl) || 0;
       const got = day.waterMl || 0;
       const pct = Math.min(100, target > 0 ? got / target * 100 : 0);
       return E('div', { style: card() },

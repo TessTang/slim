@@ -1,6 +1,7 @@
 // 打食物 · 搜尋、份量、加進去之前先看會不會超。
 // 契約：.claude/architecture.md §2 store、§3 nutrition、§4 ui、§5 畫面、§6 克數輸入。
 import { MEALS, newId, EXTRA_KEYS } from '../schema.js';
+import { profileOn, stampTargets } from '../snapshot.js';
 import {
   scaleFood, dayTotals, mealTotals, todayKey, addDays,
   defaultPortion, portionAsDefault,
@@ -509,7 +510,7 @@ export default {
       const before = dayTotals(targetDay);
       // 額度跟著那一天的有氧浮動，所以要帶 targetDay 去算，不能用固定值。
       const show = displayOf(ctx.profile);
-      const after = tracksOf(ctx.profile, targetDay, before, { items: list.map((e) => e.r), totals: sum });
+      const after = tracksOf(profileOn(ctx.profile, targetDay), targetDay, before, { items: list.map((e) => e.r), totals: sum });
 
       // 數字在上、量柱在下：會不會超是不用捲動就該答得出來的事。
       // 只有**超出上限**才轉紅。還沒到下界不轉——這裡算的是「加進去之後」的整日累計，
@@ -609,7 +610,7 @@ export default {
         const fresh = await ctx.store.strict.getDay(date);
         fresh.meals[meal] = (fresh.meals[meal] || []).concat(items);
         fresh.updatedAt = now;
-        await ctx.store.strict.setDay(date, fresh);
+        await ctx.store.strict.setDay(date, stampTargets(fresh, ctx.profile));
       } catch (err) {
         toast(`這一餐沒有存，選好的東西還在，請再試一次。${(err && err.message) || err}`, 'alert');
         return;

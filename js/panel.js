@@ -3,6 +3,7 @@
 // 裝的是三件事：模式與登入、備份（匯出與匯入）、Profile 的目標設定。
 
 import { MEALS, SOURCES, EXTRA_KEYS } from './schema.js';
+import { freezeDays } from './snapshot.js';
 import { todayKey } from './nutrition.js';
 import { el, clear, toast } from './ui.js';
 import { createLocalStore } from './store.js';
@@ -407,6 +408,8 @@ export function openPanel(ctx) {
             ev.target.disabled = true;
             try {
               const left = await screen(pending.data);
+              // 檔案裡的目標會蓋掉現在的，先把過去的日子釘在原本的目標上。
+              if (pending.data.profile) await freezeDays(store, await store.strict.getProfile());
               await store.strict.importAll(pending.data);
               verdict = withLeft(await verifyRestore(pending.data), left);
               pending = null;
@@ -495,6 +498,7 @@ export function openPanel(ctx) {
               ev.target.disabled = true;
               try {
                 const left = await screen(uploadPending.dump);
+                if (uploadPending.dump.profile) await freezeDays(store, await store.strict.getProfile());
                 await store.strict.importAll(uploadPending.dump);
                 verdict = withLeft(await verifyRestore(uploadPending.dump), left);
                 uploadPending = null;

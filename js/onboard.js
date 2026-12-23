@@ -9,6 +9,7 @@ import { el, clear, toast } from './ui.js';
 import { refButton } from './reflight.js';
 import { macroTargets } from './nutrition.js';
 import { emptyMetric, nowIso } from './schema.js';
+import { saveProfile } from './snapshot.js';
 import {
   GOALS, ACTIVITY, PACE, CONDITIONS, KCAL_PER_KG, recommend, checkTargets, isMinor, ageOf, bmrOf, basisOf, cutBlock,
 } from './targets.js';
@@ -312,7 +313,7 @@ export function openOnboard(opts) {
           patch.machines = id === 'gym' ? [{ id: 'gym', name: '專業機台', brand: '', type: 'pro' }] : [{ id: 'home', name: '家用體重計', brand: '', type: 'home' }];
         }
       }
-      const saved = await store.strict.setProfile(patch);
+      const saved = await saveProfile(store, patch);
       close();
       opts.onDone(saved, { adopted: adopt });
     } catch (err) {

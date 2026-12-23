@@ -97,6 +97,17 @@ export function copyDayItem(item, now) {
   };
 }
 
+// 每日快照存的那幾個目標。
+export const TARGET_KEYS = [
+  'kcalTargetBase', 'kcalFloor', 'proteinTargetG', 'carbPctLo', 'carbPctHi', 'fatFloorG',
+  'sodiumMaxMg', 'fiberTargetG', 'waterTargetMl',
+];
+
+function normalizeTargets(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return Object.fromEntries(TARGET_KEYS.map((k) => [k, Number.isFinite(raw[k]) ? raw[k] : null]));
+}
+
 export function emptyDay(date) {
   const meals = {};
   for (const key of MEAL_KEYS) meals[key] = [];
@@ -106,6 +117,7 @@ export function emptyDay(date) {
     waterMl: 0,
     cardioKcal: null,
     didResistance: false,
+    targets: null,
     note: '',
     updatedAt: nowIso(),
   };
@@ -124,6 +136,7 @@ export function normalizeDay(raw, date) {
     waterMl: Number.isFinite(raw.waterMl) ? raw.waterMl : 0,
     cardioKcal: Number.isFinite(raw.cardioKcal) ? raw.cardioKcal : null,
     didResistance: raw.didResistance === true,
+    targets: normalizeTargets(raw.targets),
     note: typeof raw.note === 'string' ? raw.note : '',
     updatedAt: raw.updatedAt || base.updatedAt,
   };

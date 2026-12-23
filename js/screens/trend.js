@@ -3,6 +3,7 @@ import { SOURCES } from '../schema.js';
 import { addDays, dateRange, dayTotals, macroTargets, bandSide, movingAverage, measuredTdee } from '../nutrition.js';
 import { TRACKS, displayOf, trackOf, n0 } from '../tracks.js';
 import { TK, SANS } from '../tokens.js';
+import { profileOn } from '../snapshot.js';
 import { card, sunkInput, pill } from '../skin.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
 
@@ -528,20 +529,26 @@ export default {
         if (!day) return null;
         const totals = dayTotals(day);
         // 目標逐日不同（跟著當天的有氧浮動），所以每一天各算一次。
-        return trackOf(key, ctx.profile, day, totals[key]);
+        return trackOf(key, profileOn(ctx.profile, day), day, totals[key]);
       });
       const values = list.map((t) => (t ? t.value : null));
       const band = unset.kind === 'band';
       const { kind, label, unit } = unset;
       const logged = values.filter((v) => v != null && v > 0).length;
+      // 每一天畫當天的目標。沒有紀錄的日子沿用前一天的，最前面那段用第一個有的。
+      const goals = list.map((t) => (t && t.kind === kind ? t.target : null));
+      const first = goals.find((v) => v !== null);
+      goals.forEach((v, i) => { if (v === null) goals[i] = i ? goals[i - 1] : (first ?? unset.target); });
+      const moved = new Set(goals).size > 1;
+      const goalLine = (word) => (moved ? `線是當天的${word}，中間改過，所以高度不同` : `線是${word} ${n0(goals[0])} ${unit}`);
       const pct = macroTargets(ctx.profile, null).carb;
       const capText = {
         kcal: '線是當日上限，已經把有氧消耗的一半加回去，所以每天的高度不一樣。超過上限的那幾天是警示色。',
-        carb: `陰影帶是當天的正常區間（當日上限的 ${n0(pct.pctLo)}%~${n0(pct.pctHi)}%），同樣跟著有氧回補浮動，所以帶子每天寬窄不一樣。落在帶子外面（偏高或偏低）的那幾天是警示色；今天還沒吃完，只有超出上界才算。`,
+        carb: `陰影帶是當天的正常區間（照當天的目標算，現在是當日上限的 ${n0(pct.pctLo)}%~${n0(pct.pctHi)}%），同樣跟著有氧回補浮動，所以帶子每天寬窄不一樣。落在帶子外面（偏高或偏低）的那幾天是警示色；今天還沒吃完，只有超出上界才算。`,
         fat: '陰影帶是當天的正常區間，是熱量扣掉蛋白質與碳水之後剩下的。落在帶子外面的那幾天是警示色；今天還沒吃完，只有超出上界才算。',
-        protein: `線是每日目標 ${n0(unset.target)} g。蛋白吃滿，肌肉才留得住。`,
-        sodium: `線是每日上限 ${n0(unset.target)} mg。很多食物沒有填鈉，實際會更高。`,
-        fiber: `線是每日目標 ${n0(unset.target)} g。很多食物沒有填纖維，實際會更高。`,
+        protein: `${goalLine('每日目標')}。蛋白吃滿，肌肉才留得住。`,
+        sodium: `${goalLine('每日上限')}。很多食物沒有填鈉，實際會更高。`,
+        fiber: `${goalLine('每日目標')}。很多食物沒有填纖維，實際會更高。`,
       }[key];
       const box = E('div', { style: card() },
         E('div', { style: { fontSize: '14px', fontWeight: '700', paddingBottom: '2px' } }, `每日${label} ${unit}`),
@@ -555,16 +562,16 @@ export default {
       }
       const chart = barChart({
         dates, values,
-        limits: band ? [] : list.map((t) => {
-          // 熱量上限只畫有紀錄的日子（它逐日不同），固定的目標畫成一條完整的線。
+        limits: band ? [] : list.map((t, i) => {
+          // 熱量上限只畫有紀錄的日子（它逐日不同），其他目標畫成一條完整的線。
           if (key === 'kcal') return t ? t.target : null;
-          return unset.target;
+          return kind === 'plain' ? null : goals[i];
         }),
         bandLo: band ? list.map((t) => (t ? t.lo : null)) : null,
         bandHi: band ? list.map((t) => (t ? t.hi : null)) : null,
         bandLabel: band ? '正常區間' : null,
         todayDate: ctx.date,
-        limitLabel: key === 'kcal' ? '當日上限' : `${kind === 'floor' ? '目標' : '上限'} ${n0(unset.target)}`,
+        limitLabel: key === 'kcal' ? '當日上限' : `${kind === 'floor' ? '目標' : '上限'}${moved ? '' : ` ${n0(goals[0])}`}`,
         unit,
       });
       box.appendChild(chart);
