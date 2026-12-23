@@ -291,6 +291,8 @@ export default {
           + (ctx.profile.goal === 'cut' ? '。要減的是脂肪，肌肉一公斤都不能掉。' : '。')));
     }
 
+    const hasGoal = () => !!(ctx.profile.goalWeightKg || ctx.profile.goalBodyFatPct);
+
     function metricTable(rows, metric) {
       return E('div', { style: card({ padding: '4px 14px 10px' }) },
         E('table', { style: { width: '100%', borderCollapse: 'collapse' } },
@@ -497,7 +499,7 @@ export default {
           note(SOURCES.gym + ' 還沒有任何一筆。這台是大目標的基準，看絕對值；家裡那台的數值和它有系統性偏差，兩台分開存、分開看。'));
       }
       return E('div', {},
-        note('量測日 ' + metric.date + ' · 這台看絕對值與目標達成'),
+        note('量測日 ' + metric.date + ' · 這台看絕對值' + (hasGoal() ? '與目標達成' : '')),
         metricTable(GYM_ROWS, metric),
         E('div', { style: card({ marginTop: '12px' }) },
           E('p', { style: { fontSize: '14px', lineHeight: '1.7', color: TK.ink70, margin: '0' } }, verdictText(metric))),
@@ -506,7 +508,7 @@ export default {
 
     function homeBody(metric) {
       return E('div', {},
-        note('這台只看趨勢，不看絕對值。它和 ' + SOURCES.gym + ' 有系統性偏差，所以兩台分開存、圖上也是兩條獨立的線，數字不能互相比較，也不能拿來對第一階段目標。'),
+        note('這台只看趨勢，不看絕對值。它和 ' + SOURCES.gym + ' 有系統性偏差，所以兩台分開存、圖上也是兩條獨立的線，數字不能互相比較，' + (hasGoal() ? '也不能拿來對目標。' : '看走勢就好。')),
         metric
           ? metricTable(HOME_ROWS, metric)
           : note('還沒有任何一筆。'),

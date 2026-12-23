@@ -681,12 +681,12 @@ export default {
       }
       if (state.metric === 'bodyFat') {
         return weightLike((m) => m.bodyFatPct, '%', 1, '體脂率 %',
-          '體脂率是這個階段真正的目標。實線是 7 日移動平均，淡點是原始值。');
+          (ctx.profile.goalBodyFatPct ? '體脂率是這個階段真正的目標。' : '體脂率每次量都會有誤差，看幾週的走勢。') + '實線是 7 日移動平均，淡點是原始值。');
       }
       if (state.metric === 'girth') {
         const gg = GIRTHS.find((x) => x.key === state.girth);
         return E('div', {}, girthBar(), weightLike((m) => m[state.girth], 'cm', 1, gg.label + ' cm',
-          '體重不動但圍度在減，就是體組成在改善，那是成功。實線是 7 日移動平均，淡點是原始值。'));
+          (ctx.profile.goal === 'cut' ? '體重不動但圍度在減，就是體組成在改善，那是成功。' : '圍度要跟體重、體脂一起看。') + '實線是 7 日移動平均，淡點是原始值。'));
       }
       // 到這裡只剩每日營養素的柱狀圖，state.metric 就是那一項的代號。
       return dayChart(state.metric);

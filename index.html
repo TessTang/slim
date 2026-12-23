@@ -391,7 +391,8 @@ function showStop() {
 window.addEventListener('online', async () => {
   if (!app.store || app.store.access !== 'offline') return;
   await refreshAccess(app.store);
-  if (!canUse(app.store)) { location.reload(); return; }
+  // 離線時記的那幾筆會在這時被雲端退回，先留時間讓「有一筆沒有存進雲端」看得到再換頁。
+  if (!canUse(app.store)) { setTimeout(() => location.reload(), 6000); return; }
   renderMode();
   renderBanner();
 });

@@ -262,7 +262,7 @@ function drawSummary(ctx, x, y, { profile, summary, tdee }) {
   const line = tdee && Number.isFinite(tdee.tdee)
     ? `實測 TDEE ${thou(tdee.tdee)} kcal（相隔 ${tdee.daysUsed} 天，平均攝取 ${thou(tdee.avgIntake)} kcal）` +
       (p.tdeeFormula ? ` · 公式估 ${thou(p.tdeeFormula)} kcal` : '')
-    : '實測 TDEE：資料不足 7 天，目前只能用公式估值';
+    : `實測 TDEE：資料不足 7 天${p.tdeeFormula ? '，目前只能用公式估值' : '，還算不出來'}`;
   // 有氧與重訓接在同一行的右半：它們是「這段期間做了什麼」而不是「吃了什麼」，
   // 不值得各佔一格，但也不該算完就沒人看——熱量上限本來就是靠有氧浮動的。
   const act = `有氧 ${s.cardio.days} 天 / ${thou(s.cardio.kcal)} kcal · 重訓 ${s.resistanceDays} 天`;

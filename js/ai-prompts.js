@@ -229,12 +229,16 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
     p.kcalTargetBase ? `每日熱量上限 ${p.kcalTargetBase} kcal` : '',
     p.kcalFloor ? `熱量下限 ${p.kcalFloor} kcal` : '',
     p.proteinTargetG ? `蛋白質目標 ${p.proteinTargetG} g` : '',
-    p.tdeeFormula ? `公式估 TDEE ${p.tdeeFormula} kcal` : '',
+    p.tdeeFormula ? `公式估 TDEE ${p.tdeeFormula} kcal`
+      + (!p.activity && isNum(p.activityFactor) ? `（活動係數 ${num(p.activityFactor, 3)}）` : '') : '',
   ].filter(Boolean);
   const stage = [
     p.goalBodyFatPct ? `體脂 ${num(p.goalBodyFatPct)}%` : '',
     p.goalWeightKg ? `體重 ${num(p.goalWeightKg)} kg` : '',
   ].filter(Boolean);
+  if (stage.length && p.goalDate) stage.push(`希望在 ${p.goalDate} 前達到`);
+  else if (stage.length && isNum(p.goalWeeks)) stage.push(`期程 ${num(p.goalWeeks, 0)} 週`);
+  const rate = targets.length ? '達成率、' : '';
   const muscle = rangeOf('muscleKg', p, latestGym, lastDate);
   const ecw = rangeOf('ecwRatio', p, latestGym, lastDate);
   const ecwHigh = ecw && ecw.max !== null && isNum(latestGym.ecwRatio) && latestGym.ecwRatio > ecw.max;
@@ -246,7 +250,7 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
     '## 我是誰',
     `- 年齡 ${age === null ? '未提供' : `${age} 歲`}，性別 ${{ male: '男性', female: '女性' }[p.sex] || '未提供'}，` +
       `身高 ${isNum(p.heightCm) ? `${num(p.heightCm)} cm` : '未提供'}`,
-    `- 目標方向：${{ cut: '減脂', gain: '增肌', keep: '維持' }[goal]}`,
+    `- 目標方向：${{ cut: '減脂', gain: '增肌', keep: '維持' }[p.goal] || '沒有設定，請不要自己假設我要減重'}`,
     targets.length ? `- ${targets.join('、')}` : '- 我沒有設每日目標，請不要自己補一個，也不要算達成率',
     ...(stage.length ? [`- 階段目標：${stage.join('、')}`] : []),
     ...(latestGym.date ? [
@@ -307,7 +311,8 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
       ...(p.tdeeFormula
         ? [`- 對照公式估值 ${p.tdeeFormula} kcal，差距 ${Math.round(measuredTdee.tdee - p.tdeeFormula)} kcal`] : []));
   } else {
-    lines.push('- 資料不足 7 天，還算不出實測值。請在報告裡說明「目前只能用公式估值」，不要假裝算得出來。');
+    lines.push('- 資料不足 7 天，還算不出實測值。' + (p.tdeeFormula
+      ? '請在報告裡說明「目前只能用公式估值」，不要假裝算得出來。' : '請在報告裡照實說，不要自己估一個。'));
   }
 
   lines.push('',
@@ -322,13 +327,13 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
     p.proteinTargetG
       ? '6. **蛋白缺口補法**：用我實際吃過的食物算，「再加 X 克 Y 就補滿目標，多 Z kcal」。'
       : '6. **蛋白質來源**：我沒有設蛋白目標，請只列出平均吃了多少、主要來自哪幾樣食物。',
-    '7. **平日與週末落差**：攝取、達成率、體重走勢各差多少。',
+    '7. **平日與週末落差**：攝取、' + rate + '體重走勢各差多少。',
     '8. **滯後相關**：前一天高鈉或高碳水對隔天體重的影響，以及喝水量與體重波動的關係。',
     stage.length
       ? '9. **預測**：照目前速率幾週到目標；要在特定日期前達標，熱量要調到多少。'
       : '9. **預測**：我沒有設階段目標，請只講照目前速率，四週後大概會在哪裡。',
     '10. **區間不要單點**：任何估算值請給區間並標明哪部分是估的。',
-    '11. **本週回顧**：一頁，含這段期間攝取、達成率、體重趨勢、圍度變化，以及**下週要改的一件事**（只給一件）。',
+    '11. **本週回顧**：一頁，含這段期間攝取、' + rate + '體重趨勢、圍度變化，以及**下週要改的一件事**（只給一件）。',
     '12. **肌肉流失預警**：見上面第 1 點。肌肉量或除脂體重只要往下，就算體重走勢漂亮也要發警告。',
     '',
     '## 回覆格式',

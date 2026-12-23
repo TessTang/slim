@@ -5,17 +5,19 @@
 
 import { metricDocId } from './schema.js';
 
-const SKIP = new Set(['updatedAt', 'exportedAt']);
+const SKIP = new Set(['updatedAt', 'exportedAt',
+  // 已經退場的舊欄位，還原時本來就會丟掉。只有列在這裡的才放過，其他少一欄都算不同。
+  'fatTargetG', 'carbCapG', 'carbFloorG']);
 
 function same(a, b) {
   if (a === b) return true;
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
     return (a === null || a === undefined || a === '') && (b === null || b === undefined || b === '');
   }
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a) && a.length !== b.length) return false;
-  // 只比 App 現在還在用的欄位：已經退場的舊欄位還原時會被丟掉，那不是遺失。
-  return Object.keys(a).every((k) => SKIP.has(k) || !(k in b) || same(a[k], b[k]));
+  // 還原後那一份沒有的欄位是 undefined：檔案裡有值就是遺失，要講出來。
+  return Object.keys(a).every((k) => SKIP.has(k) || same(a[k], b[k]));
 }
 
 const list = (v) => (Array.isArray(v) ? v : []);
