@@ -22,7 +22,9 @@
 //   理想體重（TANITA 引國健署 BMI）   https://www.tanita.com.tw/blogs/健康情報/184132
 //   ISSN 2017 蛋白質                  https://pmc.ncbi.nlm.nih.gov/articles/PMC5477153/
 //   Morton 2018                       https://pmc.ncbi.nlm.nih.gov/articles/PMC5867436/
-//   Mifflin-St Jeor                   https://pmc.ncbi.nlm.nih.gov/articles/PMC7299486/
+//   懷孕第二、三期纖維 +5 g、哺乳 +7 g  同上面的 DRIs 總表
+//   Mifflin-St Jeor（9.99／4.92 取整成 10／5，是通用的寫法）  https://pmc.ncbi.nlm.nih.gov/articles/PMC7299486/
+//   370 + 21.6 × 除脂體重             https://pmc.ncbi.nlm.nih.gov/articles/PMC8070373/table/jcm-10-01644-t001
 //   每週不超過體重 1%（Helms 2014）   https://pmc.ncbi.nlm.nih.gov/articles/PMC4033492/
 
 export const HPA = {

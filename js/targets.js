@@ -41,6 +41,12 @@ export function ageOf(profile, today) {
   return y - Number(m[1]) - (mo < Number(m[2]) ? 1 : 0);
 }
 
+// 未滿 18 歲不能用。只知道出生年月，所以滿 18 的那個月還不能確定，下個月才算。
+export function isMinor(profile, today) {
+  const age = ageOf(profile, today);
+  return age !== null && (age < 18 || (age === 18 && String(profile.birthYm).slice(5) === String(today).slice(5, 7)));
+}
+
 export const bmiOf = (weightKg, heightCm) => (pos(weightKg) && pos(heightCm)
   ? weightKg / (heightCm / 100) ** 2 : null);
 
@@ -89,6 +95,8 @@ export function maxDeficit(weightKg, tdee, floor) {
   return Math.max(0, Math.min(750, weightKg * 0.01 * KCAL_PER_KG / 7, tdee - floor));
 }
 
+const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+
 export const weeksFor = (kg, deficit) => (kg > 0 && deficit > 0
   ? Math.ceil(kg * KCAL_PER_KG / deficit / 7 - 1e-9) : null);
 
@@ -124,7 +132,7 @@ export function recommend(profile, body, today) {
   if (!pos(b.weightKg)) missing.push('體重');
   if (missing.length) return { ok: false, missing };
   const age = ageOf(p, today);
-  if (age < 18) return { ok: false, missing: [], minor: true };
+  if (isMinor(p, today)) return { ok: false, missing: [], minor: true };
 
   const bmr = bmrOf(p, b, today);
   const tdee = to10(bmr.kcal * ACTIVITY[p.activity].factor);
@@ -142,19 +150,27 @@ export function recommend(profile, body, today) {
   const pace = PACE[p.pace] ? p.pace : (age >= 70 ? 'slow' : 'std');
   if (goal === 'cut' && age >= 70) notes.push('70 歲以上減脂前，建議先問過醫師或營養師。');
 
-  const paces = {};
-  for (const id of Object.keys(PACE)) {
+  // 不提供減脂的人（懷孕、病史、過瘦…）連「少吃多少」都不列，免得照著數字自己去減。
+  const paces = block ? null : {};
+  if (paces) for (const id of Object.keys(PACE)) {
     const kcal = Math.max(floor, up10(tdee - Math.min(PACE[id].kcal, maxDeficit(b.weightKg, tdee, floor))));
     paces[id] = { kcal, deficit: tdee - kcal };
   }
 
   let kcal = tdee;
+  let plan = null;
   if (goal === 'cut') {
+    const toKg = p.goalDate ? goalWeightOf(p, b) : null;   // goal 還是 cut 才會走到，所以 4.7 的限制已經擋過
+    if (toKg) {
+      plan = planForDate({
+        fromKg: b.weightKg, toKg, days: daysBetween(today, p.goalDate), tdee, floor, heightCm: p.heightCm,
+      });
+    }
     if (paces[pace].deficit < 100) {
       goal = 'keep';
       notes.push('你的每日消耗只比熱量下限多一點，靠少吃沒有空間。建議吃到維持的熱量，加上重量訓練。');
     } else {
-      kcal = paces[pace].kcal;
+      kcal = plan && plan.ok ? Math.max(floor, plan.kcal) : paces[pace].kcal;
       if (!p.resistance) notes.push('建議開始重量訓練，減脂時比較留得住肌肉。');
     }
   } else if (goal === 'gain') kcal = to10(tdee * 1.1);
@@ -166,11 +182,10 @@ export function recommend(profile, body, today) {
   const protCap = Math.floor(kcal * 0.35 / 4);
   const protein = Math.min(Math.round(perKg * protWeight), protCap);
   const carb = carbBand(kcal, protein);
-  if (carb.squeezed) notes.push('蛋白質佔的比例比較高，所以碳水的範圍往下讓了一點，留至少 20% 給脂肪。');
-  if (protein * 4 / kcal * 100 < HPA.proteinLo) notes.push('蛋白質佔熱量不到 10%，脂肪的範圍會寬一點，盡量吃在熱量的 30% 以內。');
+  if (protein * 4 / kcal * 100 < HPA.proteinLo) notes.push('蛋白質佔熱量不到 10%，脂肪的比例會高一點，挑堅果、魚、植物油這類來源。');
 
   return {
-    ok: true, age, bmr, tdee, floor, goal, askedGoal: p.goal, pace, paces, notes, noAuto,
+    ok: true, age, bmr, tdee, floor, goal, askedGoal: p.goal, pace, paces, plan, notes, noAuto,
     bmi: bmiOf(b.weightKg, p.heightCm),
     hideRemaining: has(p, 'eatingDisorder'),
     protein: { perKg, weightKg: protWeight, capped: Math.round(perKg * protWeight) > protCap },
@@ -182,7 +197,7 @@ export function recommend(profile, body, today) {
       carbPctHi: carb.hi,
       waterTargetMl: noAuto || has(p, 'kidney') || has(p, 'heartFluid') ? null : waterFor(b.weightKg),
       sodiumMaxMg: HPA.sodiumMax,
-      fiberTargetG: fiberAi(p.sex, age, p.activity),
+      fiberTargetG: noAuto ? null : fiberAi(p.sex, age, p.activity),   // 懷孕看期別要另外加，App 沒問
       tdeeFormula: tdee,
     },
   };
@@ -207,13 +222,18 @@ export function weightForBodyFat(body, goalPct) {
   return Math.round(ffm / (1 - goalPct / 100) * 10) / 10;
 }
 
+// 目前的體脂率。報告只印除脂體重時就用它推回來。
+const bodyFatNow = (b) => (!b ? null : pos(b.bodyFatPct) ? b.bodyFatPct
+  : pos(b.ffmKg) && pos(b.weightKg) && b.ffmKg < b.weightKg ? (1 - b.ffmKg / b.weightKg) * 100 : null);
+
 // 兩個都填時以目標體重為準，體脂率只拿來追蹤。
 export function goalWeightOf(profile, body) {
   const p = profile || {};
   if (pos(p.goalWeightKg)) return p.goalWeightKg;
   if (!pos(p.goalBodyFatPct)) return null;
   // 換算只用在降體脂。目標不低於目前的數字時，除脂體重不變的假設會算出「要變重」，那不是目標。
-  if (body && pos(body.bodyFatPct) && p.goalBodyFatPct >= body.bodyFatPct) return null;
+  const now = bodyFatNow(body);
+  if (now !== null && p.goalBodyFatPct >= now) return null;
   return weightForBodyFat(body, p.goalBodyFatPct);
 }
 
@@ -240,6 +260,8 @@ export function planForDate({ fromKg, toKg, days, tdee, floor, heightCm }) {
 //   warns 只是說明，不擋。偏離國健署的設定一律只說明，不阻擋。
 export function checkTargets(next, ctx = {}) {
   const errors = [];
+  const bad = new Set();   // 哪幾欄有問題，匯入時只略過那幾欄
+  const no = (field, text) => { errors.push(text); bad.add(field); };
   const doctor = [];
   const warns = [];
   const n = next || {};
@@ -250,34 +272,37 @@ export function checkTargets(next, ctx = {}) {
   const mine = (key) => isNum(n[key]) && n[key] === rec[key];
 
   if (isNum(kcal)) {
-    if (kcal < 800) errors.push('熱量上限不能低於 800 kcal');
+    if (kcal < 800) no('kcalTargetBase', '熱量上限不能低於 800 kcal');
     else if (mine('kcalTargetBase')) { /* 採用建議值 */ } else if (kcal < HPA.kcalMin) doctor.push('熱量上限低於國健署的 1200 kcal');
     else if (block && pos(tdee) && kcal < tdee) doctor.push('你的狀況不提供減脂，這個熱量低於每日消耗');
-    if (isNum(n.kcalFloor) && kcal < n.kcalFloor) errors.push('熱量上限不能低於熱量下限');
-    if (pos(tdee) && kcal > tdee * 1.3) errors.push(`熱量上限不能超過每日消耗的 130%（${Math.round(tdee * 1.3)} kcal）`);
+    else if (pos(ctx.floor) && kcal < ctx.floor) doctor.push(`熱量上限低於你的基礎代謝換算的 ${ctx.floor} kcal`);
+    if (isNum(n.kcalFloor) && kcal < n.kcalFloor) no('kcalTargetBase', '熱量上限不能低於熱量下限');
+    if (pos(tdee) && kcal > tdee * 1.3) no('kcalTargetBase', `熱量上限不能超過每日消耗的 130%（${Math.round(tdee * 1.3)} kcal）`);
     if (pos(tdee) && (tdee - kcal) * 7 / KCAL_PER_KG > 1) warns.push('這個熱量每週會掉超過 1 公斤，過度激烈，容易掉肌肉也容易復胖。');
   }
+  const least = pos(ctx.floor) ? ctx.floor : null;   // 依這個人的基礎代謝算出的下限
   if (isNum(n.kcalFloor)) {
-    if (n.kcalFloor < 800) errors.push('熱量下限不能低於 800 kcal');
+    if (n.kcalFloor < 800) no('kcalFloor', '熱量下限不能低於 800 kcal');
     else if (!mine('kcalFloor') && n.kcalFloor < HPA.kcalMin) doctor.push('熱量下限低於國健署的 1200 kcal');
+    else if (least && n.kcalFloor < least) doctor.push(`熱量下限低於你的基礎代謝換算的 ${least} kcal`);
   }
   const protPct = pos(kcal) && isNum(n.proteinTargetG) ? n.proteinTargetG * 4 / kcal * 100 : 0;
-  if (protPct > 35 + 1e-9) errors.push(`蛋白質不能超過熱量的 35%（最多 ${Math.floor(kcal * 0.35 / 4)} g）`);
+  if (protPct > 35 + 1e-9) no('proteinTargetG', `蛋白質不能超過熱量的 35%（最多 ${Math.floor(kcal * 0.35 / 4)} g）`);
   if (isNum(n.proteinTargetG) && body && pos(body.weightKg) && !mine('proteinTargetG')) {
     const w = proteinWeight(body.weightKg, heightCm);
     const lo = Math.floor(w * PROTEIN_PER_KG.min);
     const hi = Math.ceil(w * PROTEIN_PER_KG.max);
-    if (n.proteinTargetG < lo || n.proteinTargetG > hi) errors.push(`蛋白質要在每公斤 0.8 到 2.2 g 之間，換算你的體重是 ${lo}–${hi} g`);
+    if (n.proteinTargetG < lo || n.proteinTargetG > hi) no('proteinTargetG', `蛋白質要在每公斤 0.8 到 2.2 g 之間，換算你的體重是 ${lo}–${hi} g`);
   }
   if (protPct > HPA.proteinHi && protPct <= 35 + 1e-9) warns.push('蛋白質佔熱量的比例高於國健署建議的 10–20%。');
-  if (isNum(n.waterTargetMl) && (n.waterTargetMl < 500 || n.waterTargetMl > 5000)) errors.push('飲水目標要在 500 到 5000 ml 之間');
+  if (isNum(n.waterTargetMl) && (n.waterTargetMl < 500 || n.waterTargetMl > 5000)) no('waterTargetMl', '飲水目標要在 500 到 5000 ml 之間');
 
   if (isNum(n.carbPctLo) && isNum(n.carbPctHi)) {
-    if (n.carbPctLo < 20) errors.push('碳水下限不能低於 20%');
-    if (n.carbPctHi > 65) errors.push('碳水上限不能高於 65%');
-    if (n.carbPctLo > n.carbPctHi) errors.push('碳水下限不能大於上限');
-    else if (protPct && protPct + n.carbPctHi > 80 + 1e-9) errors.push('蛋白質加碳水不能超過 80%，要留至少 20% 給脂肪');
-    if (n.carbPctLo < HPA.carbLo) warns.push('碳水低於國健署建議的 50–60%，屬於個人飲食選擇。');
+    if (n.carbPctLo < 20) no('carbPctLo', '碳水下限不能低於 20%');
+    if (n.carbPctHi > 65) no('carbPctHi', '碳水上限不能高於 65%');
+    if (n.carbPctLo > n.carbPctHi) no('carbPctLo', '碳水下限不能大於上限');
+    else if (protPct && protPct + n.carbPctHi > 80 + 1e-9) no('carbPctHi', '蛋白質加碳水不能超過 80%，要留至少 20% 給脂肪');
+    if (n.carbPctLo < HPA.carbLo && !(mine('carbPctLo') && mine('carbPctHi'))) warns.push('碳水低於國健署建議的 50–60%，屬於個人飲食選擇。');
     if (n.carbPctLo < HPA.carbLo && !(mine('carbPctLo') && mine('carbPctHi')) && has(ctx.profile, 'diabetes')) {
       doctor.push('有糖尿病或使用降血糖藥，較低碳要先問過醫師');
     }
@@ -285,24 +310,54 @@ export function checkTargets(next, ctx = {}) {
 
   const range = weightRange(heightCm);
   if (range && isNum(n.goalWeightKg)) {
-    if (n.goalWeightKg < range.lo) errors.push(`目標體重不能低於 ${range.lo} kg（BMI 18.5）`);
+    if (n.goalWeightKg < range.lo) no('goalWeightKg', `目標體重不能低於 ${range.lo} kg（BMI 18.5）`);
     else if (n.goalWeightKg > range.hi) warns.push('這個目標體重仍在過重範圍。');
   }
   if (isNum(n.goalBodyFatPct)) {
     const band = bodyFatBand(sex, age, n.goalBodyFatPct, { exact: true });
-    if (band && band.id === 'lean') errors.push(`目標體脂率不能落在「消瘦」，至少要 ${band.min} %`);
+    if (band && band.id === 'lean') no('goalBodyFatPct', `目標體脂率不能落在「消瘦」，至少要 ${band.min} %`);
     const byFat = weightForBodyFat(body, n.goalBodyFatPct);
-    const now = body && body.bodyFatPct;
+    const now = bodyFatNow(body);
     const down = !pos(now) || n.goalBodyFatPct < now;
     if (byFat === null && !isNum(n.goalWeightKg)) {
-      errors.push('還沒有體脂紀錄，沒辦法從目標體脂率換算體重。請先記一次有體脂率的量測，或改填目標體重。');
+      no('goalBodyFatPct', '還沒有體脂紀錄，沒辦法從目標體脂率換算體重。請先記一次有體脂率的量測，或改填目標體重。');
     }
     if (byFat !== null && down) {
-      if (range && byFat < range.lo) errors.push(`這個體脂率換算成體重約 ${byFat} kg，低於 BMI 18.5 的 ${range.lo} kg`);
+      if (range && byFat < range.lo) no('goalBodyFatPct', `這個體脂率換算成體重約 ${byFat} kg，低於 BMI 18.5 的 ${range.lo} kg`);
       else if (isNum(n.goalWeightKg) && Math.abs(byFat - n.goalWeightKg) > 2) {
         warns.push(`這個體脂率換算成體重約 ${byFat} kg，跟你填的目標體重差超過 2 kg，請確認一下。`);
       }
     }
   }
-  return { errors, doctor, warns };
+  return { errors, doctor, warns, bad: [...bad] };
+}
+
+// ---- 該不該重新看一次目標 ----
+//
+// 存目標的那一刻記下當時的體重、有沒有滿 70 歲、健康狀況、報告的基礎代謝。之後任何一項變了就提示，
+// 但不自動改數字。沒有記過（多人版之前的手動設定）就不提示。
+export function basisOf(profile, body, today) {
+  const age = ageOf(profile, today);
+  const b = body || {};
+  return {
+    weightKg: pos(b.weightKg) ? b.weightKg : null,
+    elder: age === null ? null : age >= 70,
+    conditions: (Array.isArray(profile && profile.conditions) ? profile.conditions : []).slice().sort().join(','),
+    bmrKcal: pos(b.bmrKcal) ? b.bmrKcal : null,
+  };
+}
+
+export function recheckReason(profile, body, today) {
+  const was = profile && profile.targetsBasis;
+  if (!was) return null;
+  const now = basisOf(profile, body, today);
+  if (was.conditions !== now.conditions) return '你的健康狀況改了，建議重新看一次目標。';
+  if (was.elder === false && now.elder) return '滿 70 歲之後蛋白質的建議會高一點，建議重新看一次目標。';
+  if (now.bmrKcal && was.bmrKcal !== now.bmrKcal) {
+    return `新報告的基礎代謝${was.bmrKcal ? `由 ${was.bmrKcal} 變` : '是'} ${now.bmrKcal} kcal，要不要更新熱量目標？`;
+  }
+  if (was.weightKg && now.weightKg && Math.abs(now.weightKg - was.weightKg) >= was.weightKg * 0.03) {
+    return `體重從 ${was.weightKg} kg 變成 ${now.weightKg} kg，超過 3%，建議重新看一次目標。`;
+  }
+  return null;
 }

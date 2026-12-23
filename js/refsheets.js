@@ -123,7 +123,7 @@ const SHEETS = {
       ],
       mine: filled ? ['你目前填的是 ', { b: `${n1(lo)}–${n1(hi)}%` },
         kcal ? '，每天 ' : '', kcal ? { b: `${n0(kcal * lo / 400)}–${n0(kcal * hi / 400)} g` } : '', '。',
-        lo < HPA.carbLo ? '低於國健署建議的 50–60%。' : hi > HPA.carbHi ? '高於國健署建議的 50–60%。' : '符合國健署建議的 50–60%。'] : null,
+        lo < HPA.carbLo && lo >= 45 && hi >= HPA.carbLo ? '跟國健署建議的 50–60% 接近。' : lo < HPA.carbLo ? '低於國健署建議的 50–60%。' : hi > HPA.carbHi ? '高於國健署建議的 50–60%。' : '符合國健署建議的 50–60%。'] : null,
       note: '有糖尿病、正在用降血糖藥、懷孕或腎臟病的人，改低碳之前請先問醫師或營養師。',
     };
   },
@@ -162,13 +162,19 @@ const SHEETS = {
     const rec = mine && act ? mine[act - 1] : null;
     return {
       title: '纖維參考', sub: '一天幾克，欄位是活動量',
-      groups: sexesOf(p.sex).map((s) => ({
-        title: `國健署建議，${sexWord(s)}`, tag: '', kind: 'grid', head: ['年齡', '低', '稍低', '適度', '高'],
-        rows: fiberRowsOf(s).map((r, i) => ({
-          cells: [FIBER_AGES[i], ...[0, 1, 2, 3].map((k) => (r[k] ? String(r[k]) : '—'))],
-          me: r === mine ? act : 0,
+      groups: [
+        ...sexesOf(p.sex).map((s) => ({
+          title: `國健署建議，${sexWord(s)}`, tag: '', kind: 'grid', head: ['年齡', '低', '稍低', '適度', '高'],
+          rows: fiberRowsOf(s).map((r, i) => ({
+            cells: [FIBER_AGES[i], ...[0, 1, 2, 3].map((k) => (r[k] ? String(r[k]) : '—'))],
+            me: r === mine ? act : 0,
+          })),
         })),
-      })),
+        p.sex === 'male' ? null : three('國健署建議，懷孕與哺乳', '每天', [
+          row('懷孕第一期', '不用另外加', 'DRIs 第八版'), row('懷孕第二、三期', '+5 g', 'DRIs 第八版'),
+          row('哺乳', '+7 g', 'DRIs 第八版', has(p, 'lactating')),
+        ]),
+      ].filter(Boolean),
       mine: isNum(value) ? ['你目前填的是 ', { b: `${n0(value)} g` }, '。',
         !rec ? '' : value < rec ? `低於國健署建議的 ${rec} g。` : value > rec ? `高於國健署建議的 ${rec} g。` : '跟國健署的建議一樣。'] : null,
       note: '依據是 DRIs 第八版。多半坐著看「低」、常站常走看「稍低」、體力勞動看「適度」，這個對應是 App 的判斷。',
@@ -190,10 +196,11 @@ const SHEETS = {
 
   pace({ p, body, today }) {
     const rec = recommend(p, body, today);
-    const at = (id) => `−${n0(rec.ok ? rec.paces[id].deficit : PACE[id].kcal)} kcal`;
+    const mine = rec.ok && rec.paces;
+    const at = (id) => `−${n0(mine ? mine[id].deficit : PACE[id].kcal)} kcal`;
     const on = (id) => rec.ok && rec.goal === 'cut' && rec.pace === id;
     return {
-      title: '減重速度參考', sub: rec.ok ? '每天少吃多少，已經算進你的熱量下限' : '每天少吃多少',
+      title: '減重速度參考', sub: mine ? '每天少吃多少，已經算進你的熱量下限' : '每天少吃多少',
       groups: [
         three('國健署建議', '每天', [row('標準', at('std'), '衛福部', on('std'))]),
         three('App 估算', '每天', [row('溫和', at('slow'), 'App 估算', on('slow')), row('積極', at('fast'), 'App 估算', on('fast'))]),
@@ -245,7 +252,7 @@ const SHEETS = {
       title: '腰圍參考', sub: '',
       groups: [three('國健署建議', '腰圍', waistRows(p.sex))],
       mine: isNum(value) ? ['你目前填的是 ', { b: `${n1(value)} cm` }, '。',
-        !max ? '' : value < max ? '符合國健署建議。' : '超過國健署建議。'] : null,
+        !max ? '' : value < max ? '符合國健署建議。' : `國健署建議未滿 ${max} cm。`] : null,
       note: '',
     };
   },
