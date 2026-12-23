@@ -881,8 +881,17 @@ export default {
             type: 'button',
             dataset: { testid: `water-plus-${ml}` },
             onclick: () => persist((d) => { d.waterMl = (d.waterMl || 0) + ml; }),
-            style: Object.assign(ghostBtn(), { fontSize: '15px', padding: '11px 0' }),
-          }, `＋${ml}`))));
+            style: Object.assign(ghostBtn(), { fontSize: '15px', padding: '11px 0', minHeight: '44px' }),
+          }, `＋${ml}`))),
+        // 按錯可以退回來，最低到 0。
+        E('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
+          ...[['water-minus', '−250', (ml) => Math.max(0, ml - 250)], ['water-zero', '歸零', () => 0]].map(([id, text, next]) => E('button', {
+            type: 'button',
+            dataset: { testid: id },
+            disabled: got <= 0,
+            onclick: () => persist((d) => { d.waterMl = next(d.waterMl || 0); }),
+            style: Object.assign(ghostBtn(), { fontSize: '15px', padding: '11px 0', minHeight: '44px', opacity: got > 0 ? '1' : '0.5' }),
+          }, text))));
     }
 
     // ---------- 生理期 ----------

@@ -185,6 +185,11 @@ export function createLocalStore(storageArg, uid) {
       write(K_METRICS, map);
       return next;
     },
+    async deleteMetric(date, source) {
+      const map = read(K_METRICS, {});
+      delete map[metricDocId({ date, source })];
+      write(K_METRICS, map);
+    },
     async listMetrics(fromDate, toDate) {
       const map = read(K_METRICS, {});
       return Object.values(map)

@@ -223,6 +223,8 @@ export default {
         const v = !existing ? null : f.girth ? girthOf(existing, f.key) : existing[f.key];
         draft[f.key] = v != null ? String(v) : '';
       });
+      draft.note = (existing && existing.note) || '';
+      state.asking = false;
       state.draft = draft;
       state.existing = existing;
       renderFields();
@@ -237,6 +239,7 @@ export default {
         if (n !== null && !Number.isFinite(n)) return;
         if (f.girth) putGirth(out, f.key, n); else out[f.key] = n;
       });
+      out.note = String(state.draft.note || '').trim();
       return out;
     }
 
@@ -441,6 +444,13 @@ export default {
       const fields = fieldsOf(state.formSource);
       return [
         ...fields.map(field),
+        formRow('sb-f-note', '備註', E('input', {
+          id: 'sb-f-note', type: 'text', maxlength: '100', placeholder: '可以不填',
+          value: state.draft.note || '',
+          disabled: state.draftLoading,
+          oninput: (e) => { state.draft.note = e.target.value; },
+          style: sunkInput({ flex: '1', minWidth: '0', fontFamily: SANS, fontSize: '15px', padding: '8px 10px' }),
+        })),
         E('p', { style: { fontSize: '13px', lineHeight: '1.7', color: TK.ink70, margin: '10px 0 0' } },
           '留白的欄位不會寫入（存成 null），不會變成 0。日期可以往前選，補記過去的量測。盡量固定同一台機器和時段，早上空腹、上完廁所再量。'),
         state.draftError
@@ -478,7 +488,37 @@ export default {
             },
             style: solidBtn(),
           }, state.draftLoading ? '讀取中' : '存檔')),
+        state.existing && !state.draftLoading ? removeBlock() : '',
       ];
+    }
+
+    // 這一天這台機器已經有紀錄才會出現。按第二次才真的刪。
+    function removeBlock() {
+      const what = `${nameOf(state.formSource)} ${state.formDate}`;
+      return E('div', { style: { marginTop: '10px' } },
+        state.asking ? E('p', { style: { fontSize: '14px', lineHeight: '1.7', color: TK.ink70, margin: '0 0 8px' } },
+          `要刪除 ${what} 這筆量測嗎？刪掉就拿不回來了。`) : '',
+        E('button', {
+          type: 'button',
+          dataset: { remove: state.asking ? 'yes' : 'ask' },
+          onclick: async (e) => {
+            if (!state.asking) { state.asking = true; renderFields(); fieldsHost.querySelector('[data-remove]').focus(); return; }
+            e.currentTarget.disabled = true;
+            const [date, source] = [state.formDate, state.formSource];
+            try {
+              await ctx.store.strict.deleteMetric(date, source);
+            } catch (err) {
+              renderFields();
+              toast('沒有刪除，請再試一次。' + ((err && err.message) || err), 'alert');
+              return;
+            }
+            state.formOpen = false;
+            await load();
+            render();
+            toast('已刪除 ' + what, 'info');
+          },
+          style: ghostBtn({ color: TK.alertInk, minHeight: '44px' }),
+        }, state.asking ? '確定刪除' : '刪除這筆量測'));
     }
 
     // 一句話總結。沒有範圍可以比的項目就不提；全部都沒有就只說怎麼補。
@@ -545,6 +585,7 @@ export default {
       const goals = goalBlock();
       if (goals) root.appendChild(goals);
       root.appendChild(machineBody(state.source, metric));
+      if (metric && metric.note) root.appendChild(E('div', { dataset: { note: '1' } }, note(`${metric.date} 備註：${metric.note}`)));
       if (state.formOpen) {
         root.appendChild(formBlock());
       } else {

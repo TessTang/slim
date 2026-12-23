@@ -876,6 +876,23 @@ export default {
       }, saveText());
       paintOnce();
 
+      // 刪除只動食物庫。記過的每一天都存著當時的數字，不受影響。
+      const removeEl = E('div', { style: { marginTop: '10px' } });
+      function renderRemove(asking) {
+        clear(removeEl);
+        if (asking) {
+          removeEl.appendChild(E('p', { style: { fontSize: '14px', lineHeight: '1.7', color: TK.ink70, margin: '0 0 8px' } },
+            `要把「${editing.name}」從食物庫刪除嗎？已經記過的紀錄不會變。`));
+        }
+        removeEl.appendChild(E('button', {
+          type: 'button',
+          dataset: { testid: asking ? 'nf-delete-yes' : 'nf-delete' },
+          onclick: asking ? (ev) => removeFood(editing, ev.currentTarget) : () => { renderRemove(true); removeEl.querySelector('button').focus(); },
+          style: ghostBtn({ color: TK.alertInk, minHeight: '44px' }),
+        }, asking ? '確定刪除' : '從食物庫刪除'));
+      }
+      if (isEdit) renderRemove(false);
+
       newFoodEl.appendChild(E('div', { dataset: { testid: isEdit ? 'editform' : 'newform' }, style: card() },
         sectionLabel(isEdit ? `編輯「${editing.name}」` : '新增一筆食物'),
         E('div', { style: { padding: '0 18px 28px' } },
@@ -904,7 +921,31 @@ export default {
               dataset: { testid: 'nf-cancel' },
               onclick: () => { mode = 'pick'; editing = null; renderNewFood(); },
               style: ghostBtn(),
-            }, '取消')))));
+            }, '取消')),
+          isEdit ? removeEl : null)));
+    }
+
+    async function removeFood(food, btn) {
+      btn.disabled = true;
+      try {
+        await ctx.store.strict.deleteFood(food.id);
+      } catch (err) {
+        btn.disabled = false;
+        toast(`沒有刪除，請再試一次。${(err && err.message) || err}`, 'alert');
+        return;
+      }
+      // 已選清單裡也要拿掉：留著的話，加入那一餐時會更新使用次數，在雲端生出一筆沒有名稱的食物。
+      basket = basket.filter((b) => b.foodId !== food.id);
+      foods = foods.filter((f) => f.id !== food.id);
+      if (!alive) return;
+      mode = 'pick';
+      editing = null;
+      hits = rank(foods, query);
+      highlight = hits.length ? 0 : -1;
+      renderNewFood();
+      renderResults();
+      renderDetail();
+      toast(`已從食物庫刪除 ${food.name}`, 'info');
     }
 
     // ---------- 小零件 ----------

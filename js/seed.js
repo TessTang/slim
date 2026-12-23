@@ -102,12 +102,15 @@ export async function seedIfEmpty(store) {
     foods = [];
   }
 
-  if (foods.length === 0) {
+  // 只放一次：放過就記在 profile，之後自己把食物全部刪光也不會再放回來。
+  const { seededAt } = await store.strict.getProfile();
+  if (foods.length === 0 && !seededAt) {
     for (const f of SEED_FOODS) {
-      await store.upsertFood({ ...f, updatedAt: nowIso() });
+      await store.strict.upsertFood({ ...f, updatedAt: nowIso() });
       result.foods += 1;
     }
   }
+  if (!seededAt) await store.strict.setProfile({ seededAt: nowIso() });
 
   // 量測不種任何東西（見上面）。result.metrics 永遠是 0，保留這個欄位是因為
   // index.html 的 toast 與測試都在讀它。

@@ -274,6 +274,9 @@ export async function createFirestoreStore(handle) {
       await written(F.setDoc(docRef('metrics', metricDocId(next)), next));
       return next;
     },
+    async deleteMetric(date, source) {
+      await written(F.deleteDoc(docRef('metrics', metricDocId({ date, source }))));
+    },
     async listMetrics(fromDate, toDate) {
       const q = F.query(
         colRef('metrics'),
@@ -342,6 +345,7 @@ export async function createFirestoreStore(handle) {
     listDays: () => [],
     getMetrics: (date, ids = ['gym', 'home']) => Object.fromEntries(ids.map((id) => [id, null])),
     setMetric: (metric) => ({ ...metric }),
+    deleteMetric: () => undefined,
     listMetrics: () => [],
     exportAll: () => ({
       profile: { ...DEFAULT_PROFILE }, foods: [], days: [], metrics: [], exportedAt: nowIso(),
