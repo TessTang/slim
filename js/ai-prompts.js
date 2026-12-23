@@ -499,7 +499,7 @@ export function parseAiReply(text) {
 }
 
 // 從 open 這個 '{' 往後找配對的 '}'，字串內的括號與轉義都要跳過。
-function matchBrace(s, open) {
+export function matchBrace(s, open) {
   let depth = 0;
   let inStr = false;
   let esc = false;

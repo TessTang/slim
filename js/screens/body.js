@@ -7,6 +7,7 @@ import { goalGaps } from '../goal-line.js';
 import { machineName, primaryOf, sourcesOf, machinesOf, typeOf } from '../machines.js';
 import { chosenOf, girthOf, putGirth } from '../girths.js';
 import { refButton } from '../reflight.js';
+import { reportImport } from '../report-import.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
 
 const E = el;
@@ -163,6 +164,7 @@ export default {
     const state = {
       // 看哪一台磅秤要活過切日期（mount 會整支重跑，原因見 view-prefs.js 檔頭）。
       source: primaryOf(ctx.profile),
+      reportOpen: false,
       formOpen: false,
       formSource: primaryOf(ctx.profile),
       formDate: ctx.date,
@@ -586,8 +588,22 @@ export default {
       if (goals) root.appendChild(goals);
       root.appendChild(machineBody(state.source, metric));
       if (metric && metric.note) root.appendChild(E('div', { dataset: { note: '1' } }, note(`${metric.date} 備註：${metric.note}`)));
+      const pickSource = () => (machinesOf(ctx.profile).some((m) => m.id === state.source) ? state.source : main);
       if (state.formOpen) {
         root.appendChild(formBlock());
+      } else if (state.reportOpen) {
+        root.appendChild(reportImport(ctx, {
+          source: pickSource(),
+          onClose: () => { state.reportOpen = false; render(); },
+          onSaved: async (m) => {
+            state.reportOpen = false;
+            state.source = m.source;
+            setViewPref('body.source', m.source);
+            await load();
+            render();
+            toast('已存入 ' + nameOf(m.source) + ' ' + m.date, 'ok');
+          },
+        }));
       } else {
         root.appendChild(E('div', { style: { padding: '16px 18px 30px', display: 'grid', gap: '10px' } },
           E('button', {
@@ -595,7 +611,7 @@ export default {
             dataset: { openForm: '1' },
             onclick: () => {
               state.formOpen = true;
-              state.formSource = machinesOf(ctx.profile).some((m) => m.id === state.source) ? state.source : main;
+              state.formSource = pickSource();
               state.formDate = ctx.date;
               state.dateBad = false;
               render();
@@ -603,6 +619,12 @@ export default {
             },
             style: solidBtn(),
           }, '記一次量測'),
+          E('button', {
+            type: 'button',
+            dataset: { openReport: '1' },
+            onclick: () => { state.reportOpen = true; render(); },
+            style: ghostBtn({ minHeight: '44px' }),
+          }, '用報告照片填'),
           E('button', {
             type: 'button',
             onclick: () => ctx.navigate('trend', { metric: 'weight' }),
