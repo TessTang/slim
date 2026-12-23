@@ -85,6 +85,9 @@ export function foodIdentityKey(x) {
 // 其餘一個欄位都不動：DayItem 存的是絕對值快照（契約 §1），
 // 「我吃了一樣的東西」要的就是一樣的數字，不可以拿食物庫現在的值重算。
 // foodId 跟著留下來——它是之後「改份量」能等比換算的依據。
+// 標示上不一定有、食物可以不填的三項。沒填是 null，跟「真的是 0」不同，合計時要分開。
+export const EXTRA_KEYS = ['sodium', 'fiber', 'sugar'];
+
 export function copyDayItem(item, now) {
   if (!item || typeof item !== 'object') throw new Error('沒有可以複製的項目');
   return {

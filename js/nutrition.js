@@ -1,6 +1,6 @@
 // Slim · 純函式營養與日期計算。不碰 DOM、不碰 store。契約 §3。
 
-import { MEAL_KEYS } from './schema.js';
+import { MEAL_KEYS, EXTRA_KEYS } from './schema.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 
@@ -61,7 +61,7 @@ export function scaleFood(food, amount, unit) {
   const ratio = ratioOf(food, amount, unit);
   const out = {};
   for (const k of SCALE_KEYS) out[k] = r2((Number(food[k]) || 0) * ratio);
-  out.sodium = Number.isFinite(food.sodium) ? r2(food.sodium * ratio) : null;
+  for (const k of EXTRA_KEYS) out[k] = Number.isFinite(food[k]) ? r2(food[k] * ratio) : null;
   return out;
 }
 
@@ -110,50 +110,41 @@ export function foodFromPortion(item, opts) {
     servingLabel: basis === 'perServing' ? (label || '份') : label,
     // 「份」記的那一筆不知道一份幾克；克記的那一筆，一份就是我吃的那麼多克。
     servingGrams: basis === 'perServing' && unit === 'g' ? amount : null,
-    sodium: Number.isFinite(it.sodium) ? r2(it.sodium / divisor) : null,
     // 選下去就跳回我剛剛吃的那個份量，不用再打一次。
     defaultAmount: basis === 'per100g' ? amount : (unit === 'g' ? 1 : amount),
     defaultUnit: basis === 'per100g' ? 'g' : 'serving',
     source: it.source,
   };
   for (const k of SCALE_KEYS) out[k] = r2((Number(it[k]) || 0) / divisor);
+  for (const k of EXTRA_KEYS) out[k] = Number.isFinite(it[k]) ? r2(it[k] / divisor) : null;
   return out;
 }
 
 export function mealTotals(items) {
   const list = Array.isArray(items) ? items : [];
-  const out = { kcal: 0, protein: 0, fat: 0, carb: 0, sodium: null, count: list.length };
-  let sodiumSeen = false;
-  let sodiumSum = 0;
+  const out = { kcal: 0, protein: 0, fat: 0, carb: 0, sodium: null, fiber: null, sugar: null, count: list.length };
   for (const it of list) {
     for (const k of SCALE_KEYS) out[k] += Number(it[k]) || 0;
-    if (Number.isFinite(it.sodium)) {
-      sodiumSeen = true;
-      sodiumSum += it.sodium;
-    }
+    // 全部都沒填就留 null。寫成 0 會讓人以為真的沒有吃到。
+    for (const k of EXTRA_KEYS) if (Number.isFinite(it[k])) out[k] = (out[k] || 0) + it[k];
   }
   for (const k of SCALE_KEYS) out[k] = r2(out[k]);
-  out.sodium = sodiumSeen ? r2(sodiumSum) : null;
+  for (const k of EXTRA_KEYS) if (out[k] !== null) out[k] = r2(out[k]);
   return out;
 }
 
 export function dayTotals(day) {
   const byMeal = {};
-  const out = { kcal: 0, protein: 0, fat: 0, carb: 0, sodium: null, count: 0, byMeal };
-  let sodiumSeen = false;
-  let sodiumSum = 0;
+  const out = { kcal: 0, protein: 0, fat: 0, carb: 0, sodium: null, fiber: null, sugar: null, count: 0, byMeal };
   for (const key of MEAL_KEYS) {
     const t = mealTotals(day && day.meals ? day.meals[key] : []);
     byMeal[key] = t;
     for (const k of SCALE_KEYS) out[k] += t[k];
     out.count += t.count;
-    if (t.sodium !== null) {
-      sodiumSeen = true;
-      sodiumSum += t.sodium;
-    }
+    for (const k of EXTRA_KEYS) if (t[k] !== null) out[k] = (out[k] || 0) + t[k];
   }
   for (const k of SCALE_KEYS) out[k] = r2(out[k]);
-  out.sodium = sodiumSeen ? r2(sodiumSum) : null;
+  for (const k of EXTRA_KEYS) if (out[k] !== null) out[k] = r2(out[k]);
   return out;
 }
 

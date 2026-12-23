@@ -53,6 +53,8 @@ function normalizeFood(raw) {
     fat: Number(raw.fat) || 0,
     carb: Number(raw.carb) || 0,
     sodium: Number.isFinite(raw.sodium) ? raw.sodium : null,
+    fiber: Number.isFinite(raw.fiber) ? raw.fiber : null,
+    sugar: Number.isFinite(raw.sugar) ? raw.sugar : null,
     defaultAmount: Number.isFinite(raw.defaultAmount) ? raw.defaultAmount : (basis === 'perServing' ? 1 : 100),
     // 預設份量用哪個單位算。per100g 的東西本來就只有克；perServing 的東西
     // 只有在知道「一份幾克」時才准用克（不然換算不出來）。見 nutrition.defaultPortion。

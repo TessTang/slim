@@ -1,6 +1,6 @@
 // 打食物 · 搜尋、份量、加進去之前先看會不會超。
 // 契約：.claude/architecture.md §2 store、§3 nutrition、§4 ui、§5 畫面、§6 克數輸入。
-import { MEALS, newId } from '../schema.js';
+import { MEALS, newId, EXTRA_KEYS } from '../schema.js';
 import {
   scaleFood, dayTotals, mealTotals, todayKey, addDays,
   defaultPortion, portionAsDefault,
@@ -504,7 +504,7 @@ export default {
         E('span', { dataset: { testid: 'live-kcal' }, style: { fontFamily: COND, fontSize: '40px', fontWeight: '700', lineHeight: '1', color: TK.accentInk } }, n0(sum.kcal)),
         E('span', { style: { fontFamily: MONO, fontSize: '14px', color: TK.ink62 } }, 'kcal')));
       liveEl.appendChild(E('div', { dataset: { testid: 'live-macros' }, style: { fontFamily: MONO, fontSize: '14px', color: TK.ink70, marginTop: '6px' } },
-        `蛋白 ${n1(sum.protein)} g · 脂肪 ${n1(sum.fat)} g · 碳水 ${n1(sum.carb)} g${sum.sodium == null ? '' : ` · 鈉 ${n0(sum.sodium)} mg`}`));
+        `蛋白 ${n1(sum.protein)} g · 脂肪 ${n1(sum.fat)} g · 碳水 ${n1(sum.carb)} g${sum.sodium == null ? '' : ` · 鈉 ${n0(sum.sodium)} mg`}${sum.fiber == null ? '' : ` · 纖維 ${n1(sum.fiber)} g`}${sum.sugar == null ? '' : ` · 糖 ${n1(sum.sugar)} g`}`));
 
       const before = dayTotals(targetDay);
       // 額度跟著那一天的有氧浮動，所以要帶 targetDay 去算，不能用固定值。
@@ -598,7 +598,7 @@ export default {
         protein: e.r.protein,
         fat: e.r.fat,
         carb: e.r.carb,
-        sodium: e.r.sodium == null ? null : e.r.sodium,
+        ...Object.fromEntries(EXTRA_KEYS.map((k) => [k, e.r[k] == null ? null : e.r[k]])),
         source: e.line.food.source,
         addedAt: now,
       }));
@@ -641,7 +641,7 @@ export default {
       if (!food) {
         return {
           name: query.trim(), brand: '', basis: 'per100g', servingLabel: '', servingGrams: '',
-          kcal: '', protein: '', fat: '', carb: '', sodium: '', defaultAmount: '',
+          kcal: '', protein: '', fat: '', carb: '', sodium: '', fiber: '', sugar: '', defaultAmount: '',
           defaultUnit: 'g', source: 'label',
         };
       }
@@ -649,7 +649,7 @@ export default {
         name: blank(food.name), brand: blank(food.brand), basis: food.basis,
         servingLabel: blank(food.servingLabel), servingGrams: blank(food.servingGrams),
         kcal: blank(food.kcal), protein: blank(food.protein), fat: blank(food.fat),
-        carb: blank(food.carb), sodium: blank(food.sodium),
+        carb: blank(food.carb), sodium: blank(food.sodium), fiber: blank(food.fiber), sugar: blank(food.sugar),
         defaultAmount: blank(food.defaultAmount),
         defaultUnit: food.defaultUnit === 'g' ? 'g' : 'serving',
         source: food.source,
@@ -784,6 +784,10 @@ export default {
             const v = num(draft[k], NaN);
             if (!Number.isFinite(v) || v < 0) errors.push(`${k} 要填 0 以上的數字`);
           });
+          EXTRA_KEYS.forEach((k) => {
+            const v = num(draft[k], 0);
+            if (!Number.isFinite(v) || v < 0) errors.push(`${{ sodium: '鈉', fiber: '膳食纖維', sugar: '糖' }[k]}要填 0 以上的數字，不知道就留空`);
+          });
           if (draft.basis === 'perServing' && !draft.servingLabel.trim()) errors.push('每一份要填單位名稱');
           const def = num(draft.defaultAmount, NaN);
           if (String(draft.defaultAmount).trim() !== '' && (!Number.isFinite(def) || def <= 0)) {
@@ -804,7 +808,7 @@ export default {
             protein: num(draft.protein, 0),
             fat: num(draft.fat, 0),
             carb: num(draft.carb, 0),
-            sodium: String(draft.sodium).trim() === '' ? null : Number(draft.sodium),
+            ...Object.fromEntries(EXTRA_KEYS.map((k) => [k, num(draft[k], null)])),
             defaultAmount: num(draft.defaultAmount, draft.basis === 'per100g' ? 100 : 1),
             defaultUnit: unitOk ? draft.defaultUnit : (draft.basis === 'perServing' ? 'serving' : 'g'),
             source: draft.source,
@@ -883,6 +887,8 @@ export default {
           field('fat', '脂肪 g', { number: true }),
           field('carb', '碳水 g', { number: true }),
           field('sodium', '鈉 mg（可空白）', { number: true }),
+          field('fiber', '膳食纖維 g（可空白）', { number: true }),
+          field('sugar', '糖 g（標示上的糖，可空白）', { number: true }),
           field('defaultAmount', '預設份量（選這樣東西時自動帶的數字）', { number: true }),
           defUnitRow,
           E('div', { style: { fontSize: '12px', color: TK.ink62, marginBottom: '4px', letterSpacing: '1px' } }, '來源'),

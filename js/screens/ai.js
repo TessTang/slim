@@ -1345,6 +1345,8 @@ export default {
           el('td', { class: 'r ai-mono' }, col ? n1(col.fat).toFixed(1) : '—'),
           el('td', { class: 'r ai-mono' }, col ? n1(col.carb).toFixed(1) : '—'),
           el('td', { class: 'r ai-mono' }, col && col.sodium != null ? String(n0(col.sodium)) : '未印'),
+          el('td', { class: 'r ai-mono' }, col && col.fiber != null ? n1(col.fiber).toFixed(1) : '未印'),
+          el('td', { class: 'r ai-mono' }, col && col.sugar != null ? n1(col.sugar).toFixed(1) : '未印'),
         );
       });
 
@@ -1359,6 +1361,8 @@ export default {
             el('th', { class: 'r' }, '脂肪 g'),
             el('th', { class: 'r' }, '碳水 g'),
             el('th', { class: 'r' }, '鈉 mg'),
+            el('th', { class: 'r' }, '纖維 g'),
+            el('th', { class: 'r' }, '糖 g'),
           )),
           el('tbody', {}, ...rows),
         )));
@@ -1524,7 +1528,8 @@ export default {
             `把握 ${CONF_LABEL[it.confidence] || '未標'}`),
           el('div', { class: 'ai-note ai-mt3' },
             `脂肪 ${n1(it.fat).toFixed(1)} g · 碳水 ${n1(it.carb).toFixed(1)} g · ` +
-            `鈉 ${it.sodium == null ? '未估' : n0(it.sodium) + ' mg'}`),
+            `鈉 ${it.sodium == null ? '未估' : n0(it.sodium) + ' mg'} · ` +
+            `纖維 ${it.fiber == null ? '未估' : n1(it.fiber) + ' g'} · 糖 ${it.sugar == null ? '未估' : n1(it.sugar) + ' g'}`),
           saveFoodRow(i, it)),
         el('td', { class: 'r ai-mono' }, String(n0(it.kcal))),
         el('td', { class: 'r ai-mono' }, n1(it.protein).toFixed(1)),

@@ -17,7 +17,23 @@ const ITEM_RANGE = {
   fat: [0, 300],
   carb: [0, 600],
 };
-const SODIUM_RANGE = [0, 20000];
+// 鈉毫克、纖維公克、糖公克。估不出來或標示沒印就是 null。
+const EXTRA_RANGE = { sodium: [0, 20000], fiber: [0, 200], sugar: [0, 600] };
+
+function readExtras(src, at, errors) {
+  const out = {};
+  let bad = false;
+  for (const [key, [lo, hi]] of Object.entries(EXTRA_RANGE)) {
+    const v = src[key];
+    out[key] = null;
+    if (v == null) continue;
+    if (!isNum(v)) { errors.push(`${at}.${key} 必須是 null 或數字，實際是 ${show(v)}`); bad = true; }
+    else if (v < lo || v > hi) { errors.push(`${at}.${key} 超出 ${lo} 到 ${hi} 的範圍，實際是 ${v}`); bad = true; }
+    else out[key] = v;
+  }
+  return { bad, out };
+}
+const extrasOf = (x) => Object.fromEntries(Object.keys(EXTRA_RANGE).map((k) => [k, isNum(x[k]) ? x[k] : null]));
 const CONFIDENCES = ['high', 'medium', 'low'];
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -84,14 +100,14 @@ export function buildPhotoPrompt({ profile, note, meal, date, hasPhotos = true }
     hasPhotos
       ? '- 照片裡的菜色**一樣一筆**，不可以只給一個合計。便當要拆成白飯、主菜、每一樣配菜'
       : '- 我寫的每一樣東西**一樣一筆**，不可以只給一個合計。我只寫「便當」就拆成白飯、主菜、每一樣配菜',
-    '- 每一筆都要有 name、grams、kcal、kcal_low、kcal_high、protein、fat、carb、sodium、confidence',
+    '- 每一筆都要有 name、grams、kcal、kcal_low、kcal_high、protein、fat、carb、sodium、fiber、sugar、confidence',
     '- 數字就是數字：不要帶單位、不要寫成 "200-250" 這種區間字串',
-    '- `kcal_low` ≤ `kcal` ≤ `kcal_high`；`sodium` 單位毫克，估不出來填 null',
+    '- `kcal_low` ≤ `kcal` ≤ `kcal_high`；`sodium` 單位毫克，`fiber`（膳食纖維）與 `sugar`（總糖）單位公克，這三項估不出來填 null',
     '- `grams` 要填**你算這些營養素時用的那個重量**，也就是真正吃進去的部分。' +
       '我如果寫的是帶皮、帶骨、帶殼的重量（例如「香蕉含皮重 220 g」），' +
       '請先扣掉不吃的部分再填，並在 `notes` 說你扣成多少',
     '- `confidence` 只能是 "high"、"medium"、"low"',
-    '- 範圍：kcal 0–5000、protein 0–300、fat 0–300、carb 0–600、grams 0–5000、sodium 0–20000',
+    '- 範圍：kcal 0–5000、protein 0–300、fat 0–300、carb 0–600、grams 0–5000、sodium 0–20000、fiber 0–200、sugar 0–600',
     '- `notes` 一兩句：哪幾樣的份量你最沒把握、為什麼',
     '',
     '## 錯誤示範（這樣我的程式會整筆擋掉）',
@@ -141,6 +157,8 @@ function photoJsonExample(date, meal) {
         fat: 0.6,
         carb: 62,
         sodium: 2,
+        fiber: 0.8,
+        sugar: 0.2,
         confidence: 'high',
       },
       {
@@ -153,6 +171,8 @@ function photoJsonExample(date, meal) {
         fat: 11.8,
         carb: 3.2,
         sodium: 420,
+        fiber: 0.1,
+        sugar: 0.5,
         confidence: 'medium',
       },
       {
@@ -165,6 +185,8 @@ function photoJsonExample(date, meal) {
         fat: 2.8,
         carb: 3.6,
         sodium: 310,
+        fiber: 1.2,
+        sugar: 1.8,
         confidence: 'low',
       },
     ],
@@ -252,17 +274,18 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
     '',
     '## 每日攝取與活動',
     '',
-    '| 日期 | 熱量 | 蛋白 | 脂肪 | 碳水 | 鈉 | 水 | 有氧 | 重訓 |',
-    '|---|---|---|---|---|---|---|---|---|',
+    '| 日期 | 熱量 | 蛋白 | 脂肪 | 碳水 | 鈉 mg | 纖維 g | 糖 g | 水 | 有氧 | 重訓 |',
+    '|---|---|---|---|---|---|---|---|---|---|---|',
   ];
 
   for (const d of dayList) {
     const t = sumDay(d);
     lines.push(`| ${d.date} | ${Math.round(t.kcal)} | ${num(t.protein)} | ${num(t.fat)} | ` +
-      `${num(t.carb)} | ${num(t.sodium, 0)} | ${nz(d.waterMl)} | ` +
+      `${num(t.carb)} | ${extra(t.sodium, 0)} | ${extra(t.fiber)} | ${extra(t.sugar)} | ${nz(d.waterMl)} | ` +
       `${isNum(d.cardioKcal) ? d.cardioKcal : 0} | ${d.didResistance ? '有' : '無'} |`);
   }
-  if (!dayList.length) lines.push('| （這段期間沒有任何飲食紀錄） | | | | | | | | |');
+  if (!dayList.length) lines.push('| （這段期間沒有任何飲食紀錄） | | | | | | | | | | |');
+  else lines.push('', '鈉、纖維、糖不是每樣食物都有資料，「沒填」是沒有資料、不是 0，有數字的那幾天實際也可能更高。糖是標示上的總糖。');
 
   lines.push('', '## 身體量測 · 健身房 gym（基準，看絕對值）', '',
     '| 日期 | 體重 | 體脂率 | 肌肉量 | 骨骼肌 | 除脂體重 | BMR | 內臟脂肪 | 細胞外液 | 腰 | 臀 |',
@@ -402,8 +425,10 @@ function metricRow(x) {
     `${num(x.ecwRatio)} | ${num(x.waistCm)} | ${num(x.hipCm)} |`;
 }
 
+const extra = (v, digits) => (isNum(v) ? num(v, digits) : '沒填');
+
 function sumDay(day) {
-  const out = { kcal: 0, protein: 0, fat: 0, carb: 0, sodium: 0 };
+  const out = { kcal: 0, protein: 0, fat: 0, carb: 0, sodium: null, fiber: null, sugar: null };
   const meals = (day && day.meals) || {};
   for (const key of MEAL_KEYS) {
     for (const it of meals[key] || []) {
@@ -411,7 +436,7 @@ function sumDay(day) {
       out.protein += nz(it.protein);
       out.fat += nz(it.fat);
       out.carb += nz(it.carb);
-      out.sodium += nz(it.sodium);
+      for (const k of Object.keys(EXTRA_RANGE)) if (isNum(it[k])) out[k] = nz(out[k]) + it[k];
     }
   }
   return out;
@@ -635,18 +660,8 @@ function validateItem(item, i, errors) {
     nums[field] = v;
   }
 
-  let sodium = null;
-  if (item.sodium != null) {
-    if (!isNum(item.sodium)) {
-      errors.push(`${at}.sodium 必須是 null 或數字，實際是 ${show(item.sodium)}`);
-      bad = true;
-    } else if (item.sodium < SODIUM_RANGE[0] || item.sodium > SODIUM_RANGE[1]) {
-      errors.push(`${at}.sodium 超出 ${SODIUM_RANGE[0]} 到 ${SODIUM_RANGE[1]} 的範圍，實際是 ${item.sodium}`);
-      bad = true;
-    } else {
-      sodium = item.sodium;
-    }
-  }
+  const extras = readExtras(item, at, errors);
+  if (extras.bad) bad = true;
 
   // kcal_low / kcal_high 缺少就用 kcal 補。
   let low = item.kcal_low;
@@ -679,7 +694,7 @@ function validateItem(item, i, errors) {
     protein: nums.protein,
     fat: nums.fat,
     carb: nums.carb,
-    sodium,
+    ...extras.out,
     confidence: CONFIDENCES.includes(item.confidence) ? item.confidence : null,
   };
 }
@@ -717,7 +732,7 @@ export function payloadToDayItems(payload) {
     protein: it.protein,
     fat: it.fat,
     carb: it.carb,
-    sodium: it.sodium,
+    ...extrasOf(it),
     source: 'ai',
     addedAt,
   }));
@@ -751,8 +766,8 @@ const FOOD_LABEL_EXAMPLE = {
     serving_grams: 110,
     serving_label: '個',
     servings_per_pack: 1,
-    per_100g: { kcal: 168, protein: 4.5, fat: 2.1, carb: 32.0, sodium: 410 },
-    per_serving: { kcal: 185, protein: 5.0, fat: 2.3, carb: 35.2, sodium: 451 },
+    per_100g: { kcal: 168, protein: 4.5, fat: 2.1, carb: 32.0, sodium: 410, fiber: null, sugar: 2.4 },
+    per_serving: { kcal: 185, protein: 5.0, fat: 2.3, carb: 35.2, sodium: 451, fiber: null, sugar: 2.6 },
   }],
   notes: '',
 };
@@ -773,6 +788,7 @@ export function buildFoodLabelPrompt() {
     '## 子列不可以加進母列（這三條最常錯）',
     '- 「飽和脂肪」「反式脂肪」是**脂肪的子列**，不可以加進 `fat`。`fat` 只取「脂肪」那一列的數字。',
     '- 「糖」是**碳水化合物的子列**，不可以加進 `carb`。`carb` 只取「碳水化合物」那一列的數字。',
+    '  「糖」那一列另外填進 `sugar`，「膳食纖維」那一列填進 `fiber`。',
     '- 「每一份量 X 公克」填進 `serving_grams`，「本包裝含 Y 份」填進 `servings_per_pack`。',
     '',
     '## 單位陷阱',
@@ -786,9 +802,9 @@ export function buildFoodLabelPrompt() {
     '  我的程式會讓我自己選要用哪一欄，所以不要幫我挑，也不要自己換算補另一欄。',
     '- 標示上真的沒有那一欄，就把整個 `per_100g`（或 `per_serving`）填 null，不要填 0。',
     '- 數字就是數字：不要帶單位、不要寫成 "32-35" 這種區間字串。',
-    '- `sodium` 單位毫克（mg）；標示沒印就填 null。`brand` 看不出來就填 null。',
+    '- `sodium` 單位毫克（mg），`fiber` 與 `sugar` 單位公克；標示沒印就填 null，不要填 0。`brand` 看不出來就填 null。',
     '- 一張照片裡有好幾個商品就一樣一筆，全部放在 `items` 陣列裡。',
-    '- 範圍：kcal 0–5000、protein 0–300、fat 0–300、carb 0–600、sodium 0–20000、',
+    '- 範圍：kcal 0–5000、protein 0–300、fat 0–300、carb 0–600、sodium 0–20000、fiber 0–200、sugar 0–600、',
     '  serving_grams 0–5000、servings_per_pack 0–1000。',
     '- `notes` 一兩句：標示上哪個數字模糊看不清、或你做過什麼單位換算。',
     '',
@@ -931,18 +947,9 @@ function validateColumn(col, at, errors) {
     out[field] = v;
   }
 
-  out.sodium = null;
-  if (col.sodium != null) {
-    if (!isNum(col.sodium)) {
-      errors.push(`${at}.sodium 必須是 null 或數字，實際是 ${show(col.sodium)}`);
-      bad = true;
-    } else if (col.sodium < SODIUM_RANGE[0] || col.sodium > SODIUM_RANGE[1]) {
-      errors.push(`${at}.sodium 超出 ${SODIUM_RANGE[0]} 到 ${SODIUM_RANGE[1]} 的範圍，實際是 ${col.sodium}`);
-      bad = true;
-    } else {
-      out.sodium = col.sodium;
-    }
-  }
+  const extras = readExtras(col, at, errors);
+  if (extras.bad) bad = true;
+  Object.assign(out, extras.out);
 
   return bad ? null : out;
 }
@@ -1010,7 +1017,7 @@ export function estimateFoodsPlan(payload, picks, existingFoods) {
         protein: it.protein,
         fat: it.fat,
         carb: it.carb,
-        sodium: isNum(it.sodium) ? it.sodium : null,
+        ...extrasOf(it),
         source: 'ai',
       }, { basis: sel[i] }));
     } catch (err) {
@@ -1080,7 +1087,7 @@ export function payloadToFoods(payload, choices, existingFoods) {
       protein: col.protein,
       fat: col.fat,
       carb: col.carb,
-      sodium: isNum(col.sodium) ? col.sodium : null,
+      ...extrasOf(col),
       defaultAmount: basis === 'perServing' ? 1 : 100,
       defaultUnit: basis === 'perServing' ? 'serving' : 'g',
       source: 'label',
@@ -1152,6 +1159,8 @@ export function mealEstimateResponseSchema(Schema) {
             fat: g('脂肪公克。'),
             carb: g('碳水化合物公克。'),
             sodium: Schema.number({ description: '鈉，毫克。估不出來就填 null。', nullable: true }),
+            fiber: Schema.number({ description: '膳食纖維公克。估不出來就填 null。', nullable: true }),
+            sugar: Schema.number({ description: '總糖公克。估不出來就填 null。', nullable: true }),
             confidence: Schema.string({
               description: `你對這一筆份量的把握，只能是 ${CONFIDENCES.join('、')} 其中之一。`,
             }),
@@ -1180,6 +1189,8 @@ export function foodLabelResponseSchema(Schema) {
       fat: Schema.number({ description: '只取「脂肪」那一列。飽和脂肪與反式脂肪是子列，不可以加進來。' }),
       carb: Schema.number({ description: '只取「碳水化合物」那一列。糖是子列，不可以加進來。' }),
       sodium: Schema.number({ description: '鈉，毫克。標示沒印就填 null。', nullable: true }),
+      fiber: Schema.number({ description: '「膳食纖維」那一列，公克。標示沒印就填 null。', nullable: true }),
+      sugar: Schema.number({ description: '「糖」那一列，公克。標示沒印就填 null。', nullable: true }),
     },
   });
 

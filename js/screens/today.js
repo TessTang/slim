@@ -1,6 +1,6 @@
 // 今日 · 主屏。雙軌量柱 + 真的表格。
 // 契約：.claude/architecture.md §2 store、§3 nutrition、§4 ui、§5 畫面。
-import { MEALS, copyDayItem, foodIdentityKey } from '../schema.js';
+import { MEALS, EXTRA_KEYS, copyDayItem, foodIdentityKey } from '../schema.js';
 import { machineName } from '../machines.js';
 import {
   dayTotals, mealTotals, kcalCeiling, macroTargets, bandSide, carbSharePct, proteinGap,
@@ -647,7 +647,8 @@ export default {
         const k = amount / item.amount;
         return {
           kcal: item.kcal * k, protein: item.protein * k, fat: item.fat * k,
-          carb: item.carb * k, sodium: item.sodium == null ? null : item.sodium * k,
+          carb: item.carb * k,
+          ...Object.fromEntries(EXTRA_KEYS.map((x) => [x, item[x] == null ? null : item[x] * k])),
         };
       };
 
@@ -681,7 +682,8 @@ export default {
             const i = list.findIndex((x) => x.id === item.id);
             if (i < 0) return;
             list[i] = Object.assign({}, list[i], {
-              amount: next, kcal: r.kcal, protein: r.protein, fat: r.fat, carb: r.carb, sodium: r.sodium,
+              amount: next, kcal: r.kcal, protein: r.protein, fat: r.fat, carb: r.carb,
+              sodium: r.sodium, fiber: r.fiber, sugar: r.sugar,
             });
           });
           if (!ok) return;

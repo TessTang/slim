@@ -6,6 +6,7 @@
 import {
   kcalCeiling, macroTargets, bandSide, missingCount, dayItems,
 } from './nutrition.js';
+import { EXTRA_KEYS } from './schema.js';
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const nf = (d) => new Intl.NumberFormat('en-US', { maximumFractionDigits: d });
@@ -22,7 +23,6 @@ export const TRACKS = {
   sugar: { label: '糖', unit: 'g', dec: 1 },
 };
 export const TRACK_KEYS = Object.keys(TRACKS);
-const OPTIONAL = ['sodium', 'fiber', 'sugar'];   // 食物可以不填的三項
 
 // ---- 顯示設定（設計 4.13）----
 //
@@ -129,7 +129,7 @@ export function tracksOf(profile, day, totals, extra) {
     const a = totals[key];
     const b = extra ? extra.totals[key] : null;
     const v = isNum(a) || isNum(b) ? (a || 0) + (b || 0) : null;
-    out[key] = trackOf(key, profile, day, v, OPTIONAL.includes(key) ? missingCount(items, key) : 0);
+    out[key] = trackOf(key, profile, day, v, EXTRA_KEYS.includes(key) ? missingCount(items, key) : 0);
   }
   return out;
 }

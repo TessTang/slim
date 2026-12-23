@@ -2,7 +2,7 @@
 // 從頂部那顆狀態籤打開，是覆蓋層不是分頁：**不佔五格 tab、不改 hash**。
 // 裝的是三件事：模式與登入、備份（匯出與匯入）、Profile 的目標設定。
 
-import { MEALS, SOURCES } from './schema.js';
+import { MEALS, SOURCES, EXTRA_KEYS } from './schema.js';
 import { todayKey } from './nutrition.js';
 import { el, clear, toast } from './ui.js';
 import { createLocalStore } from './store.js';
@@ -34,7 +34,7 @@ export function toCsv(header, rows) {
 }
 
 const DIET_HEADER = [
-  '日期', '餐次', '食物', '份量', '單位', '熱量kcal', '蛋白g', '脂肪g', '碳水g', '鈉mg', '來源',
+  '日期', '餐次', '食物', '份量', '單位', '熱量kcal', '蛋白g', '脂肪g', '碳水g', '鈉mg', '纖維g', '糖g', '來源',
 ];
 
 const SOURCE_LABEL = { label: '營養標示', ai: 'AI 估算', manual: '手動輸入' };
@@ -49,7 +49,7 @@ export function dietCsv(days) {
         rows.push([
           day.date, meal.label, item.name, item.amount, unitWord(item),
           item.kcal, item.protein, item.fat, item.carb,
-          item.sodium == null ? '' : item.sodium,
+          ...EXTRA_KEYS.map((k) => (item[k] == null ? '' : item[k])),
           SOURCE_LABEL[item.source] || item.source || '',
         ]);
       }
