@@ -10,6 +10,7 @@ import { el, clear, toast } from './ui.js';
 import { createLocalStore } from './store.js';
 import { checkRestore } from './backup.js';
 import { signOutSafely, openDelete } from './account.js';
+import { prefixFor } from './scope.js';
 import { cleanEmail } from './access.js';
 import { mountGoals, screenImport } from './panel-goals.js';
 import { mountDisplay } from './panel-display.js';
@@ -303,11 +304,11 @@ export function openPanel(ctx) {
     } else if (store.access === 'offline') {
       note = '現在連不上資料庫。照常可以記錄，先存在這台裝置，連線後會自動同步。';
     } else {
-      note = '資料存在 Firestore，離線也能輸入，連線後自動同步。';
+      note = '你輸入的資料會直接存進雲端資料庫，跟著這個 Google 帳號走，換手機或電腦登入都看得到。沒有網路時先存在這台裝置，連上網路會自動補存。';
     }
 
     return sec('模式與登入', note,
-      line('模式', !synced ? '本機資料' : store.access === 'offline' ? '離線' : 'Firestore 同步'),
+      line('資料存在', !synced ? '這台裝置' : store.access === 'offline' ? '這台裝置，等連線後補存' : '雲端資料庫'),
       line('登入狀態', who || '未登入'),
       el('div', { class: 'panel-btns' },
         el('button', {
@@ -472,12 +473,26 @@ export function openPanel(ctx) {
     return dump;
   }
 
+  // 登入後輸入的資料本來就直接進雲端。只有登入前（多人版之前的單機用法）留在這台裝置的舊紀錄才需要搬，
+  // 所以真的有舊紀錄才出現，搬過就不再出現。
+  let oldLocal = false;
+  const movedMark = `${prefixFor(store.user && store.user.uid)}localMoved`;
+  async function findOldLocal() {
+    if (store.mode !== 'firestore') return;
+    try {
+      if (localStorage.getItem(movedMark)) return;
+      const d = await readLocalDump();
+      oldLocal = !!(d.foods.length || d.days.length || d.metrics.length);
+    } catch (err) { return; }
+    if (oldLocal) render();
+  }
+
   function uploadSection() {
-    if (store.mode !== 'firestore') return null;
+    if (!oldLocal) return null;
 
     if (!uploadPending) {
-      return sec('把本機資料搬上雲端',
-        '你在本機模式輸入過的東西還留在這台裝置裡，不會自己上去。按下面這顆會先數給你看，確認才寫。',
+      return sec('這台裝置有登入前的舊紀錄',
+        '這些是還沒登入時記的，不在你的帳號裡。按下面這顆會先數給你看，確認才寫進雲端。',
         el('div', { class: 'panel-btns' },
           el('button', {
             type: 'button', class: 'btn', dataset: { testid: 'upload-local' },
@@ -499,12 +514,12 @@ export function openPanel(ctx) {
                 toast(`讀不到本機資料：${err.message || err}`, 'alert');
               }
             },
-          }, '把這台裝置的本機資料上傳到雲端')));
+          }, '把舊紀錄搬進我的帳號')));
     }
 
     const c = uploadPending.counts;
     const nothing = !c.foods && !c.days && !c.metrics;
-    return sec('把本機資料搬上雲端', null,
+    return sec('這台裝置有登入前的舊紀錄', null,
       el('div', { class: 'panel-confirm', dataset: { testid: 'upload-confirm' } },
         el('strong', { dataset: { testid: 'upload-counts' } },
           nothing
@@ -524,8 +539,9 @@ export function openPanel(ctx) {
                 if (uploadPending.dump.profile) await freezeDays(store, await store.strict.getProfile());
                 await store.strict.importAll(uploadPending.dump);
                 verdict = withLeft(await verifyRestore(uploadPending.dump), left);
-              await followToday(uploadPending.dump);
+                await followToday(uploadPending.dump);
                 uploadPending = null;
+                if (verdict.ok) { oldLocal = false; localStorage.setItem(movedMark, '1'); }
                 profile = await store.strict.getProfile();
                 profileUnread = false;
                 display.render(); goals.reset(); machines.render(); girths.render();
@@ -701,6 +717,7 @@ export function openPanel(ctx) {
 
   render();
   document.body.appendChild(root);
+  findOldLocal();
   if (store.admin && store.members) loadMembers();
   const first = root.querySelector('.panel-x');
   if (first) first.focus({ preventScroll: true });
