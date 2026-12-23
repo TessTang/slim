@@ -1,7 +1,7 @@
 // AI 剪貼簿橋接：提示詞產生與 AI 回覆解析／驗證。
 // 純邏輯，不碰 DOM、不碰 store。照片永遠不進這裡，只走剪貼簿。
 import { MEALS, foodIdentityKey } from './schema.js';
-import { foodFromPortion, macroTargets, bandSide } from './nutrition.js';
+import { foodFromPortion, kcalCeiling, macroTargets, bandSide } from './nutrition.js';
 
 const MEAL_KEYS = MEALS.map(m => m.key);
 
@@ -74,7 +74,8 @@ export function buildPhotoPrompt({ profile, day, totals, note, meal, date, hasPh
   // 那會讓提示詞寫著一個幾天前的日期。
   const theDate = DATE_RE.test(date || '') ? date : todayIsoDate();
 
-  const ceiling = nz(p.kcalTargetBase) + nz(d.cardioKcal);
+  // 跟畫面上用同一支算：有氧只加回一半。這裡自己加過一次全額，AI 因此以為還能多吃。
+  const { ceiling } = kcalCeiling(p, d);
   const eaten = nz(t.kcal);
   const protTarget = nz(p.proteinTargetG);
   const protEaten = nz(t.protein);
