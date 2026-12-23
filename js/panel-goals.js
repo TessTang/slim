@@ -8,7 +8,7 @@ import { el, clear, toast } from './ui.js';
 import { refButton } from './reflight.js';
 import { openOnboard } from './onboard.js';
 import { macroTargets, addDays } from './nutrition.js';
-import { bodyFrom, MAX_MACHINES } from './machines.js';
+import { bodyFrom, machinesOf, MAX_MACHINES } from './machines.js';
 import { MAX_CUSTOM } from './girths.js';
 import { saveProfile } from './snapshot.js';
 import {
@@ -111,6 +111,9 @@ export function screenImport(incoming, current, metrics, today) {
   const dropped = [];
   for (const k of CONSENT_KEYS) delete out[k];   // 同意是這個帳號自己按的，不從檔案帶進來
   if ('machines' in out) mergeNamed(out, current, 'machines', MAX_MACHINES);
+  // 備份選的主要機器如果沒有加回來，就維持現在選的那一台。
+  const usable = machinesOf({ ...current, ...out });
+  for (const k of ['primaryMachine', 'trendMachine']) if (k in out && !usable.some((x) => x.id === out[k])) delete out[k];
   if ('customGirths' in out) mergeNamed(out, current, 'customGirths', MAX_CUSTOM);
   // 一次只拿掉一欄再重新檢查：熱量 300 會讓蛋白質看起來也超標，但蛋白質本身沒有錯。
   for (;;) {
