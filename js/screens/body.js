@@ -5,6 +5,8 @@ import { TK, SANS, MONO } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
 import { goalGaps } from '../goal-line.js';
 import { machineName, primaryOf, sourcesOf, machinesOf, typeOf } from '../machines.js';
+import { chosenOf, girthOf, putGirth } from '../girths.js';
+import { refButton } from '../reflight.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
 
 const E = el;
@@ -82,14 +84,6 @@ const HOME_ROWS = [
   { label: '體脂率', unit: '%', dec: 1, get: (m) => m.bodyFatPct },
 ];
 
-const GIRTHS = [
-  { key: 'waistCm', label: '腰圍' },
-  { key: 'armCm', label: '臂圍' },
-  { key: 'hipCm', label: '臀圍' },
-  { key: 'thighCm', label: '大腿圍' },
-  { key: 'calfCm', label: '小腿圍' },
-];
-
 const GYM_FIELDS = [
   { key: 'weightKg', label: '體重', unit: 'kg', step: 0.1 },
   { key: 'bodyFatPct', label: '體脂率', unit: '%', step: 0.1 },
@@ -106,8 +100,6 @@ const HOME_FIELDS = [
   { key: 'weightKg', label: '體重', unit: 'kg', step: 0.1 },
   { key: 'bodyFatPct', label: '體脂率', unit: '%', step: 0.1 },
 ];
-
-const GIRTH_FIELDS = GIRTHS.map((g) => ({ key: g.key, label: g.label, unit: 'cm', step: 0.1 }));
 
 export function muscleDrop(series) {
   const pts = series.filter((m) => m.muscleKg != null);
@@ -183,8 +175,10 @@ export default {
 
     const main = primaryOf(ctx.profile);
     let ids = [];            // 清單上的機器，加上已移除但還有紀錄的
+    const girths = chosenOf(ctx.profile);
+    const girthFields = girths.map((g) => ({ ...g, unit: 'cm', step: 0.1, girth: true }));
     const nameOf = (id) => machineName(ctx.profile, id);
-    const fieldsOf = (id) => (typeOf(ctx.profile, id) === 'pro' ? GYM_FIELDS : HOME_FIELDS).concat(GIRTH_FIELDS);
+    const fieldsOf = (id) => (typeOf(ctx.profile, id) === 'pro' ? GYM_FIELDS : HOME_FIELDS).concat(girthFields);
 
     async function load() {
       state.metrics = await ctx.store.listMetrics('2000-01-01', ctx.date);
@@ -226,7 +220,8 @@ export default {
       const draft = {};
       const fields = fieldsOf(state.formSource);
       fields.forEach((f) => {
-        draft[f.key] = existing && existing[f.key] != null ? String(existing[f.key]) : '';
+        const v = !existing ? null : f.girth ? girthOf(existing, f.key) : existing[f.key];
+        draft[f.key] = v != null ? String(v) : '';
       });
       state.draft = draft;
       state.existing = existing;
@@ -236,11 +231,11 @@ export default {
     function parseDraft() {
       // 從原本那一筆開始改：表單上沒有的欄位要帶著走，不能存成空的。
       const out = { ...emptyMetric(state.formDate, state.formSource), ...(state.existing || {}) };
-      Object.keys(state.draft).forEach((k) => {
-        const raw = String(state.draft[k]).trim();
-        if (raw === '') { out[k] = null; return; }
-        const n = Number(raw);
-        if (Number.isFinite(n)) out[k] = n;
+      fieldsOf(state.formSource).forEach((f) => {
+        const raw = String(state.draft[f.key] ?? '').trim();
+        const n = raw === '' ? null : Number(raw);
+        if (n !== null && !Number.isFinite(n)) return;
+        if (f.girth) putGirth(out, f.key, n); else out[f.key] = n;
       });
       return out;
     }
@@ -338,9 +333,9 @@ export default {
         E('div', { style: card({ padding: '4px 14px 10px' }) },
           E('table', { style: { width: '100%', borderCollapse: 'collapse' } },
             E('tbody', {},
-              ...GIRTHS.map((g) => E('tr', {},
+              ...girths.map((g) => E('tr', { dataset: { girth: g.key } },
                 td(g.label),
-                td(metric && metric[g.key] != null ? metric[g.key].toFixed(1) + ' cm' : '待量', 'right', { fontFamily: MONO }))),
+                td(girthOf(metric, g.key) !== null ? girthOf(metric, g.key).toFixed(1) + ' cm' : '待量', 'right', { fontFamily: MONO }))),
               E('tr', {},
                 td('腰臀比 · 腰圍 ÷ 臀圍'),
                 td(whr == null ? '需要腰圍與臀圍' : whr, 'right', { fontFamily: MONO }, { dataset: { derived: 'whr' } })),
@@ -359,7 +354,10 @@ export default {
           padding: '8px 0', borderBottom: `1px solid ${TK.lineFaint}`,
         },
       },
-        E('label', { for: 'sb-f-' + f.key, style: { fontSize: '14px' } }, f.label),
+        E('div', { style: { minWidth: '0' } },
+          E('label', { for: 'sb-f-' + f.key, style: { fontSize: '14px' } }, f.label),
+          f.key === 'waistCm' ? refButton('waist', () => ({ p: ctx.profile, value: Number(state.draft.waistCm) || null }), '腰圍') : null,
+          f.tip ? E('div', { style: { fontSize: '12px', lineHeight: '1.5', color: TK.ink62 } }, f.tip) : null),
         E('div', { style: { display: 'flex', alignItems: 'baseline', gap: '6px' } },
           E('input', {
             id: 'sb-f-' + f.key,

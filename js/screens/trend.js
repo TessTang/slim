@@ -5,6 +5,7 @@ import { TK, SANS } from '../tokens.js';
 import { profileOn } from '../snapshot.js';
 import { goalGaps } from '../goal-line.js';
 import { machineName, sourcesOf } from '../machines.js';
+import { chosenOf, girthOf } from '../girths.js';
 import { card, sunkInput, pill } from '../skin.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
 
@@ -452,14 +453,6 @@ const METRICS = [
 ];
 const DAY_METRICS = Object.keys(TRACKS).map((id) => ({ id, label: `每日${TRACKS[id].label}` }));
 
-const GIRTHS = [
-  { key: 'waistCm', label: '腰圍' },
-  { key: 'armCm', label: '臂圍' },
-  { key: 'hipCm', label: '臀圍' },
-  { key: 'thighCm', label: '大腿圍' },
-  { key: 'calfCm', label: '小腿圍' },
-];
-
 // 選取用的膠囊（範圍、指標、圍度部位）共用同一份配色：選中＝墨底檸檬字，其餘＝淡底墨字。
 function chipStyle(selected) {
   return pill({
@@ -480,6 +473,7 @@ export default {
     const shown = METRICS.concat(DAY_METRICS.filter((m) => displayOf(ctx.profile).charts.includes(m.id)));
     if (wanted && shown.some((m) => m.id === wanted)) setViewPref('trend.metric', wanted);
 
+    const girths = chosenOf(ctx.profile);
     const state = {
       // 「自訂」刻意不記：它的起訖日屬於某一次的查看，記了範圍名稱卻記不住起訖，
       // 會變成膠囊寫著自訂、圖上卻是最近 30 天。所以上次停在自訂時回退成 30 日。
@@ -487,7 +481,7 @@ export default {
       from: addDays(ctx.date, -29),
       to: ctx.date,
       metric: viewPref('trend.metric', 'weight', shown.map((m) => m.id)),
-      girth: viewPref('trend.girth', 'waistCm', GIRTHS.map((g) => g.key)),
+      girth: viewPref('trend.girth', girths.length ? girths[0].key : null, girths.map((g) => g.key)),
       days: [],
       metrics: [],
       allMetrics: [],
@@ -704,7 +698,7 @@ export default {
 
     function girthBar() {
       return E('div', { style: card({ display: 'flex', flexWrap: 'wrap', gap: '8px', padding: '10px' }) },
-        ...GIRTHS.map((gg) => {
+        ...girths.map((gg) => {
           const selected = state.girth === gg.key;
           return E('button', {
             type: 'button', 'aria-pressed': String(selected),
@@ -743,8 +737,9 @@ export default {
           (ctx.profile.goalBodyFatPct ? '體脂率是這個階段真正的目標。' : '體脂率每次量都會有誤差，看幾週的走勢。') + '實線是 7 日移動平均，淡點是原始值。', 'bodyFatPct');
       }
       if (state.metric === 'girth') {
-        const gg = GIRTHS.find((x) => x.key === state.girth);
-        return E('div', {}, girthBar(), weightLike((m) => m[state.girth], 'cm', 1, gg.label + ' cm',
+        const gg = girths.find((x) => x.key === state.girth);
+        if (!gg) return E('div', { style: card() }, E('p', { style: { fontSize: '15px', lineHeight: '1.8', color: TK.ink70 } }, '你沒有勾選任何圍度。到右上角的「資料與設定」選要量的部位。'));
+        return E('div', {}, girthBar(), weightLike((m) => girthOf(m, state.girth), 'cm', 1, gg.label + ' cm',
           (ctx.profile.goal === 'cut' ? '體重不動但圍度在減，就是體組成在改善，那是成功。' : '圍度要跟體重、體脂一起看。') + '實線是 7 日移動平均，淡點是原始值。'));
       }
       // 到這裡只剩每日營養素的柱狀圖，state.metric 就是那一項的代號。

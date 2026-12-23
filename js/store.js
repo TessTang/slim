@@ -75,6 +75,10 @@ function normalizeMetric(raw) {
   for (const f of METRIC_NUMBER_FIELDS) {
     if (Number.isFinite(raw[f])) out[f] = raw[f];
   }
+  // 額外部位的圍度，以及這一筆報告上印的範圍（格式見 girths.js、ranges.js）。
+  for (const k of ['girths', 'ranges']) {
+    if (raw[k] && typeof raw[k] === 'object' && !Array.isArray(raw[k])) out[k] = JSON.parse(JSON.stringify(raw[k]));
+  }
   out.note = typeof raw.note === 'string' ? raw.note : '';
   out.updatedAt = raw.updatedAt || nowIso();
   return out;

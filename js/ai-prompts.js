@@ -1,6 +1,7 @@
 // AI 剪貼簿橋接：提示詞產生與 AI 回覆解析／驗證。
 // 純邏輯，不碰 DOM、不碰 store。照片永遠不進這裡，只走剪貼簿。
 import { machineName, primaryOf, sourcesOf } from './machines.js';
+import { PARTS, usedParts, girthOf } from './girths.js';
 import { MEALS, foodIdentityKey } from './schema.js';
 import { foodFromPortion } from './nutrition.js';
 import { rangeOf, personAge } from './ranges.js';
@@ -306,6 +307,12 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee, includ
     for (const x of m.rows) lines.push(metricRow(x));
     if (!m.rows.length) lines.push('| （這段期間沒有量測） | | | | | | | | | | |');
   });
+
+  // 腰和臀已經在表裡，其他有量的部位另外列。
+  const parts = PARTS.slice(2, 5).concat(usedParts(p, metricList));
+  const girthLines = metricList.map((m) => [m, parts.filter((x) => girthOf(m, x.key) !== null)]).filter(([, l]) => l.length)
+    .map(([m, l]) => `- ${m.date}：${l.map((x) => `${x.label} ${num(girthOf(m, x.key))}`).join('、')}`);
+  if (girthLines.length) lines.push('', '## 其他圍度（公分）', '', ...girthLines);
 
   lines.push('', '## 實測 TDEE（我的程式算的，公式：平均攝取 − 體重變化 kg × 7700 ÷ 兩次量測相隔天數）', '');
   if (measuredTdee && isNum(measuredTdee.tdee)) {

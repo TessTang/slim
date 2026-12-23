@@ -14,6 +14,8 @@ import { cleanEmail } from './access.js';
 import { mountGoals, screenImport } from './panel-goals.js';
 import { mountDisplay } from './panel-display.js';
 import { mountMachines } from './panel-machines.js';
+import { mountGirths } from './panel-girths.js';
+import { usedParts, girthOf } from './girths.js';
 import {
   FIRESTORE_RULES, RULES_WHERE, RULES_WHY, firestoreGuidance, firestoreErrorText, isQuietReason,
 } from './fberrors.js';
@@ -78,12 +80,14 @@ const BODY_KEYS = [
 ];
 
 export function bodyCsv(metrics, profile) {
+  const more = usedParts(profile, metrics);   // 有量過的額外部位接在最後面，前面的欄位順序不變
   const rows = (metrics || []).map((m) => [
     m.date, machineName(profile, m.source),
     ...BODY_KEYS.map((k) => (m[k] == null ? '' : m[k])),
     m.note || '',
+    ...more.map((x) => girthOf(m, x.key) ?? ''),
   ]);
-  return toCsv(BODY_HEADER, rows);
+  return toCsv(BODY_HEADER.concat(more.map((x) => `${x.label}cm`)), rows);
 }
 
 // ---- 下載 ----
@@ -219,7 +223,7 @@ export function openPanel(ctx) {
   const reread = async () => {
     profile = await store.strict.getProfile();
     profileUnread = false;
-    display.render(); machines.render();
+    display.render(); machines.render(); girths.render();
     if (typeof ctx.onProfileSaved === 'function') ctx.onProfileSaved(profile);
   };
 
@@ -261,6 +265,7 @@ export function openPanel(ctx) {
   const goals = mountGoals(env);
   env.onMachines = () => goals.reset();
   const machines = mountMachines(env);
+  const girths = mountGirths(env);
 
   const line = (k, v) => el('div', { class: 'panel-line' },
     el('span', null, k), el('span', { class: 'mono' }, v));
@@ -424,7 +429,7 @@ export function openPanel(ctx) {
               pending = null;
               profile = await store.strict.getProfile();
               profileUnread = false;
-              display.render(); goals.reset(); machines.render();
+              display.render(); goals.reset(); machines.render(); girths.render();
               toast(verdict.text, verdict.ok ? 'info' : 'alert');
               if (typeof ctx.onImported === 'function') ctx.onImported(profile);
               render();
@@ -513,7 +518,7 @@ export function openPanel(ctx) {
                 uploadPending = null;
                 profile = await store.strict.getProfile();
                 profileUnread = false;
-                display.render(); goals.reset(); machines.render();
+                display.render(); goals.reset(); machines.render(); girths.render();
                 toast(verdict.text, verdict.ok ? 'info' : 'alert');
                 if (typeof ctx.onImported === 'function') ctx.onImported(profile);
                 render();
@@ -668,6 +673,7 @@ export function openPanel(ctx) {
         display.host,
         goals.host,
         machines.host,
+        girths.host,
         needLogin ? null : modeSection(),
         membersSection(),
         uploadSection(),
