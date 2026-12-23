@@ -1,6 +1,7 @@
 // 今日 · 主屏。雙軌量柱 + 真的表格。
 // 契約：.claude/architecture.md §2 store、§3 nutrition、§4 ui、§5 畫面。
-import { MEALS, SOURCES, copyDayItem, foodIdentityKey } from '../schema.js';
+import { MEALS, copyDayItem, foodIdentityKey } from '../schema.js';
+import { machineName } from '../machines.js';
 import {
   dayTotals, mealTotals, kcalCeiling, macroTargets, bandSide, carbSharePct, proteinGap,
   CARDIO_REFUND, scaleFood, addDays, todayKey, foodFromPortion, allowedBasis,
@@ -126,7 +127,7 @@ export default {
         ? [
             E('div', { class: 'mono', style: { fontSize: '15px', fontFamily: MONO } }, `${n1(metric.weightKg)} kg`),
             E('div', { style: { fontSize: '12px', color: TK.ink62, marginTop: '2px' } },
-              `${SOURCES[metric.source] || metric.source} · ${fmt.dateShort(metric.date)}`),
+              `${machineName(ctx.profile, metric.source)} · ${fmt.dateShort(metric.date)}`),
           ]
         : [E('div', { style: { fontSize: '13px', color: TK.ink62 } }, '尚無體重紀錄')];
       return E('div', {

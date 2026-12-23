@@ -80,6 +80,8 @@ import {
 } from './js/panel.js';
 import { canUse, refreshAccess } from './js/access.js';
 import { clearAiResults } from './js/ai-job.js';
+import { needsOnboard, openOnboard } from './js/onboard.js';
+import { bodyFrom } from './js/machines.js';
 
 const SCREENS = [
   { id: 'today', label: '今日', module: './js/screens/today.js' },
@@ -451,6 +453,23 @@ window.addEventListener('hashchange', () => {
   if (app.store.configured && !app.store.user) {
     showGate();
     window.slim = app;
+    return;
+  }
+
+  // 還沒答過問卷的人先問完再進來。讀取失敗時不問，也不寫入任何東西。
+  if (needsOnboard(app.profile, { owner, unread: app.profileUnread })) {
+    let body = null;
+    try {
+      body = bodyFrom(await app.store.strict.listMetrics(addDays(today(), -400), today()), app.profile);
+    } catch (err) {
+      stopCard('暫時連不上', el('p', { class: 'gate-p' }, '讀不到你的資料。請確認網路，再試一次。'),
+        el('button', { type: 'button', class: 'gate-btn', dataset: { testid: 'stop-retry' }, onclick: () => location.reload() }, '再試一次'));
+      return;
+    }
+    app.profile = await new Promise((done) => { openOnboard({ store: app.store, profile: app.profile, body, today: today(), onDone: done }); });
+  } else if (uid && !owner && app.profileUnread) {
+    stopCard('暫時連不上', el('p', { class: 'gate-p' }, '讀不到你的設定。請確認網路，再試一次。'),
+      el('button', { type: 'button', class: 'gate-btn', dataset: { testid: 'stop-retry' }, onclick: () => location.reload() }, '再試一次'));
     return;
   }
 
