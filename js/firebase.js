@@ -4,7 +4,7 @@
 //
 // 四個 export 刻意切開，因為開機與登入是兩件事（契約 §2）：
 //   probeAuth()          只探測，一行 popup 都沒有。開機走這條
-//   interactiveSignIn()  只有使用者點擊才呼叫，popup 被擋就改整頁跳轉
+//   interactiveSignIn()  只有使用者點擊才呼叫，只用登入視窗，不做整頁跳轉
 //   createFirestoreStore() 收一個已經確認登入的 handle，自己不觸發任何登入
 //   signOutOf()          登出。退回本機模式但人還在登入狀態時也要登得出來
 //
@@ -100,7 +100,7 @@ export async function probeAuth(config) {
   activeApp = app;
   const auth = sdk.auth.getAuth(app);
 
-  // 從 signInWithRedirect 跳回來時，結果在這裡領。領不到不是錯，照常往下探測。
+  // 現在已經不用整頁跳轉登入了。留著這一步，是給改版前已經跳出去、正要跳回來的人領結果。
   let redirectError = null;
   try {
     await sdk.auth.getRedirectResult(auth);
@@ -118,24 +118,19 @@ export async function probeAuth(config) {
   return { sdk, app, auth, user, redirectError };
 }
 
-// 只有使用者點擊才會進來。popup 被擋或被關掉就改走整頁跳轉；
-// 跳轉會離開這個頁面，所以回傳 null 代表「還沒完成，等跳回來」。
+// 只有使用者點擊才會進來。只用登入視窗（popup），被擋或被關掉就把錯誤丟出去，由畫面請他再按一次。
+//
+// 不可以改走整頁跳轉（signInWithRedirect）：網站在 github.io，登入頁在 firebaseapp.com，
+// iPhone 的瀏覽器（Safari、Chrome）和 Firefox 不讓這兩個網域共用儲存空間，跳轉回來一定是
+// 「由於缺少初始狀態，無法處理請求」，朋友就卡在那一頁（2026-12-23 實際發生）。
+// 官方說明：https://firebase.google.com/docs/auth/web/redirect-best-practices
 export async function interactiveSignIn(handle) {
   const { sdk, auth } = handle;
   const provider = new sdk.auth.GoogleAuthProvider();
   // 每次都讓人選帳號，不然「換一個 Google 帳號」會直接登回原本那個。
   provider.setCustomParameters({ prompt: 'select_account' });
-  try {
-    const result = await sdk.auth.signInWithPopup(auth, provider);
-    return result.user || null;
-  } catch (err) {
-    const code = err && err.code;
-    if (code === 'auth/popup-blocked' || code === 'auth/popup-closed-by-user') {
-      await sdk.auth.signInWithRedirect(auth, provider);
-      return null;
-    }
-    throw err;
-  }
+  const result = await sdk.auth.signInWithPopup(auth, provider);
+  return result.user || null;
 }
 
 // 退回本機模式時 store 是 LocalStore，但人還在 Firebase 的登入狀態裡。

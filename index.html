@@ -360,8 +360,8 @@ function showGate() {
     btn.disabled = true;
     err.hidden = true;
     try {
-      markSignIn();   // 整頁跳轉去登入的話，回來時也認得
-      await app.store.signIn();
+      if (!(await app.store.signIn())) { btn.disabled = false; return; }
+      markSignIn();
       location.reload();
     } catch (e) {
       btn.disabled = false;

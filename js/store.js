@@ -328,7 +328,7 @@ export async function createStore(options = {}) {
   const store = asConfigured(fbFallback(null, 'not-signed-in'));
   store.signIn = async () => {
     const user = await fb.interactiveSignIn(handle);
-    if (!user) return null;   // 改走整頁跳轉，這個頁面馬上就不存在了
+    if (!user) return null;   // 沒有登入成功
     // 重跑一次 createStore 才會落到 firestore 模式，所以直接整頁重載
     location.reload();
     return { uid: user.uid, email: user.email || '', displayName: user.displayName || '' };

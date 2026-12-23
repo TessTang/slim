@@ -140,7 +140,7 @@ service cloud.firestore {
 
 | 畫面上的錯誤碼 | 怎麼處理 |
 |---|---|
-| `auth/popup-blocked` | 彈窗被瀏覽器擋了。App 會自動改用整頁跳轉，再按一次「登入 Google」就好 |
+| `auth/popup-blocked` | 登入視窗被瀏覽器擋了。允許這個網站開啟彈出式視窗，再按一次「登入 Google」。App 不會改用整頁跳轉：網站在 github.io、登入頁在 firebaseapp.com，iPhone 上跳轉回來一定失敗 |
 | `auth/unauthorized-domain` | 這個網域不在授權清單裡。進 **Authentication → Settings → 已授權網域（Authorized domains）** 把它加進去。本機用 `localhost`；`127.0.0.1` 不一定在預設清單裡，要用就得自己加 |
 | `auth/operation-not-allowed` | Google 這個登入方式還沒啟用。進 **Authentication → Sign-in method** 把 Google 開起來 |
 | `permission-denied` | 就是上面這一節。確認名單裡有這個帳號，而且規則已經發布，再重新整理 |

@@ -203,9 +203,9 @@ export function fallbackHelp(reason, opts = {}) {
 // 都給中文與下一步；其他的照舊附原文，因為那時候原文是唯一的線索。
 const AUTH_HINTS = {
   'auth/popup-blocked':
-    '彈窗被瀏覽器擋住了，已自動改用整頁跳轉。請再按一次「登入 Google」。',
+    '登入視窗被瀏覽器擋住了。請允許這個網站開啟彈出式視窗，再按一次「登入 Google」。還是不行的話，iPhone 請改用 Safari、安卓請改用 Chrome 開啟。',
   'auth/popup-closed-by-user':
-    '登入視窗被關掉了，已自動改用整頁跳轉。請再按一次「登入 Google」。',
+    '登入視窗被關掉了。請再按一次「登入 Google」，在跳出的視窗裡選你的帳號。',
   'auth/unauthorized-domain':
     '這個網域不在 Firebase 的授權清單裡。到 Firebase 主控台 Authentication → Settings → Authorized domains 把它加進去；本機請用 localhost，不要用 127.0.0.1。',
   // 站長關閉新帳號註冊之後，陌生帳號會撞到這個。
@@ -314,11 +314,7 @@ export function openPanel(ctx) {
             ev.target.disabled = true;
             try {
               const got = await store.signIn();
-              if (!got) {
-                // 彈窗被擋 → 已改走整頁跳轉，瀏覽器正在離開這個頁面
-                toast('彈窗被擋住，已改用整頁跳轉，請稍等', 'info');
-                return;
-              }
+              if (!got) { ev.target.disabled = false; return; }   // 沒有登入成功，讓他再按一次
               toast('已登入', 'info');
               close();
               ctx.onAuthChanged && ctx.onAuthChanged();
