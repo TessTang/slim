@@ -1,5 +1,6 @@
 // AI 剪貼簿橋接：提示詞產生與 AI 回覆解析／驗證。
 // 純邏輯，不碰 DOM、不碰 store。照片永遠不進這裡，只走剪貼簿。
+import { machineName, primaryOf, sourcesOf } from './machines.js';
 import { MEALS, foodIdentityKey } from './schema.js';
 import { foodFromPortion } from './nutrition.js';
 import { rangeOf, personAge } from './ranges.js';
@@ -217,9 +218,13 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee, includ
   const p = profile || {};
   const dayList = Array.isArray(days) ? days : [];
   const metricList = Array.isArray(metrics) ? metrics : [];
-  const gym = metricList.filter(x => x.source === 'gym');
-  const home = metricList.filter(x => x.source === 'home');
-  const latestGym = gym.length ? gym[gym.length - 1] : BASELINE_METRIC;
+  const main = primaryOf(p);
+  // 主要機器排第一。沒有紀錄的機器只列主要那台，免得一串空表格。
+  const machines = [main, ...sourcesOf(p, metricList).filter((id) => id !== main)]
+    .map((id) => ({ id, name: machineName(p, id), rows: metricList.filter((x) => x.source === id) }))
+    .filter((m) => m.rows.length || m.id === main);
+  const mine = machines[0].rows;
+  const latestGym = mine.length ? mine[mine.length - 1] : BASELINE_METRIC;
 
   const goal = effectiveGoal(p);
   const lastDate = dayList.length ? dayList[dayList.length - 1].date : todayIsoDate();
@@ -271,10 +276,10 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee, includ
     '   任何關於體重趨勢的判斷都請用 7 日移動平均或線性回歸，不要拿某兩天的單日數字相減下結論。',
     '   看到單日跳動先想到水分、鈉、經期、便祕，不要當成脂肪變化。',
     '',
-    '3. **兩台體脂機的數字不可以混在一起比較。** 它們有系統性偏差：',
-    '   - `gym`（健身房 TANITA MC-780MA）是**基準**，看絕對值與目標達成，頻率低',
-    '   - `home`（家裡簡易型）看**趨勢斜率**，頻率高',
-    '   請分開當兩條獨立的數列算，禁止把兩台的數值放進同一條趨勢線，也不要互相換算補值。',
+    '3. **不同量測機器的數字不可以混在一起比較。** 它們有系統性偏差：',
+    `   - 「${machineName(p, main)}」是**基準**，看絕對值與目標達成`,
+    ...machines.slice(1).map((m) => `   - 「${m.name}」看**趨勢斜率**，不看絕對值`),
+    '   請把每一台當成獨立的數列算，禁止把不同機器的數值放進同一條趨勢線，也不要互相換算補值。',
     '',
     '## 每日攝取與活動',
     '',
@@ -294,17 +299,13 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee, includ
   const marked = includePeriod ? dayList.filter((d) => d.period).map((d) => d.date) : [];
   if (marked.length) lines.push('', `這幾天是生理期：${marked.join('、')}。體重可能因為水分偏高，看趨勢時請把這幾天分開看。`);
 
-  lines.push('', '## 身體量測 · 健身房 gym（基準，看絕對值）', '',
-    '| 日期 | 體重 | 體脂率 | 肌肉量 | 骨骼肌 | 除脂體重 | BMR | 內臟脂肪 | 細胞外液 | 腰 | 臀 |',
-    '|---|---|---|---|---|---|---|---|---|---|---|');
-  for (const x of gym) lines.push(metricRow(x));
-  if (!gym.length) lines.push('| （這段期間沒有健身房量測） | | | | | | | | | | |');
-
-  lines.push('', '## 身體量測 · 家裡 home（看趨勢斜率，不要跟 gym 混算）', '',
-    '| 日期 | 體重 | 體脂率 | 肌肉量 | 骨骼肌 | 除脂體重 | BMR | 內臟脂肪 | 細胞外液 | 腰 | 臀 |',
-    '|---|---|---|---|---|---|---|---|---|---|---|');
-  for (const x of home) lines.push(metricRow(x));
-  if (!home.length) lines.push('| （這段期間沒有家裡量測） | | | | | | | | | | |');
+  machines.forEach((m, n) => {
+    lines.push('', `## 身體量測 · ${m.name}（${n ? '看趨勢斜率，不要跟其他機器混算' : '基準，看絕對值'}）`, '',
+      '| 日期 | 體重 | 體脂率 | 肌肉量 | 骨骼肌 | 除脂體重 | BMR | 內臟脂肪 | 細胞外液 | 腰 | 臀 |',
+      '|---|---|---|---|---|---|---|---|---|---|---|');
+    for (const x of m.rows) lines.push(metricRow(x));
+    if (!m.rows.length) lines.push('| （這段期間沒有量測） | | | | | | | | | | |');
+  });
 
   lines.push('', '## 實測 TDEE（我的程式算的，公式：平均攝取 − 體重變化 kg × 7700 ÷ 兩次量測相隔天數）', '');
   if (measuredTdee && isNum(measuredTdee.tdee)) {

@@ -11,9 +11,28 @@ export const LEGACY_MACHINES = [
   { id: 'home', name: SOURCES.home, brand: '', type: 'home' },
 ];
 
+// 移除的機器留在清單裡、標 removed：舊紀錄還要叫得出名字。
+const saved = (profile) => (profile && Array.isArray(profile.machines) ? profile.machines.filter((m) => m && m.id) : []);
+
 export function machinesOf(profile) {
-  const list = profile && Array.isArray(profile.machines) ? profile.machines.filter((m) => m && m.id) : [];
+  const list = saved(profile).filter((m) => !m.removed);
   return list.length ? list : LEGACY_MACHINES;
+}
+
+// 畫面上要列出來的機器：清單上的，加上清單裡沒有但有舊紀錄的。
+export function sourcesOf(profile, metrics) {
+  const ids = machinesOf(profile).map((m) => m.id);
+  const old = (Array.isArray(metrics) ? metrics : []).map((m) => m.source).filter((id) => id && !ids.includes(id));
+  return ids.concat([...new Set(old)].sort());
+}
+export const typeOf = (profile, id) => ((saved(profile).find((m) => m.id === id) || LEGACY_MACHINES.find((m) => m.id === id) || {}).type === 'home' ? 'home' : 'pro');
+
+// 算體重走勢用哪一台：趨勢機器優先，它不到 need 筆就換主要機器，再換其他台。不混用。
+export function pickSeries(profile, metrics, need = 2) {
+  const all = (Array.isArray(metrics) ? metrics : []).filter((m) => typeof m.weightKg === 'number' && Number.isFinite(m.weightKg));
+  const ids = [...new Set([trendOf(profile), primaryOf(profile), ...sourcesOf(profile, all)])];
+  const id = ids.find((x) => all.filter((m) => m.source === x).length >= need);
+  return all.filter((m) => m.source === id).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
 const has = (list, id) => list.some((m) => m.id === id);
@@ -32,7 +51,7 @@ export function trendOf(profile) {
 
 // 清單裡已經沒有的機器，舊紀錄還是要看得到名字，不可以顯示內部代號。
 export function machineName(profile, id) {
-  const hit = machinesOf(profile).find((m) => m.id === id) || LEGACY_MACHINES.find((m) => m.id === id);
+  const hit = saved(profile).find((m) => m.id === id) || LEGACY_MACHINES.find((m) => m.id === id);
   return hit ? hit.name : '已移除的機器';
 }
 

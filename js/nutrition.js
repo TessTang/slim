@@ -1,5 +1,6 @@
 // Slim · 純函式營養與日期計算。不碰 DOM、不碰 store。契約 §3。
 
+import { pickSeries } from './machines.js';
 import { MEAL_KEYS, EXTRA_KEYS } from './schema.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -317,12 +318,8 @@ export function movingAverage(points, windowSize) {
   });
 }
 
-export function measuredTdee(days, metrics, windowDays = 14) {
-  const all = (Array.isArray(metrics) ? metrics : []).filter((m) => Number.isFinite(m.weightKg));
-  const home = all.filter((m) => m.source === 'home');
-  const picked = (home.length ? home : all.filter((m) => m.source === 'gym'))
-    .slice()
-    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+export function measuredTdee(days, metrics, windowDays = 14, profile = null) {
+  const picked = pickSeries(profile, metrics);
   if (picked.length < 2) return null;
 
   const lastDate = picked[picked.length - 1].date;
@@ -442,18 +439,14 @@ export function periodSummary(current, days, metrics) {
       kcal: r2(rows.reduce((a, r) => a + (Number(r.day.cardioKcal) || 0), 0)),
     },
     resistanceDays: rows.filter((r) => r.day.didResistance).length,
-    weight: weightTrend(metrics),
+    weight: weightTrend(metrics, current),
   };
 }
 
-// 體重變化。跟 measuredTdee 用同一個取樣規則（家裡那台優先、沒有才用健身房那台），
+// 體重變化。跟 measuredTdee 用同一個取樣規則（machines.js 的 pickSeries），
 // 因為兩個數字會並排出現在同一張圖上，取樣不同會讓它們互相矛盾。
-export function weightTrend(metrics) {
-  const all = (Array.isArray(metrics) ? metrics : []).filter((m) => Number.isFinite(m.weightKg));
-  const home = all.filter((m) => m.source === 'home');
-  const picked = (home.length >= 2 ? home : all.filter((m) => m.source === 'gym'))
-    .slice()
-    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+export function weightTrend(metrics, profile = null) {
+  const picked = pickSeries(profile, metrics);
   if (picked.length < 2) return null;
 
   const first = picked[0];

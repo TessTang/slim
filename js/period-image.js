@@ -15,6 +15,7 @@
 //
 // 畫面語言跟 App 同一套，筆也同一支——原語全部 import 自 report-image.js。
 
+import { machineName, primaryOf, sourcesOf } from './machines.js';
 import { TK, SANS } from './tokens.js';
 import { dateRange, diffDays } from './nutrition.js';
 import {
@@ -96,7 +97,8 @@ export function periodTextOf(data) {
     '0123456789 /,.:％%＋+-－~～kcal g ml kg',
     '期間報告 共 天 平均每天 期間平均 達標天數 熱量 蛋白 碳水 脂肪 鈉 飲水',
     '上限內 吃滿 在區間 碳水佔比 有氧 重訓 體重變化 每週 尚無資料 資料不足 實測 公式估',
-    '沒有設目標 每日熱量與上限 每日蛋白 每日碳水 體重趨勢 移動平均 家裡 健身房 正常區間 目標',
+    '沒有設目標 每日熱量與上限 每日蛋白 每日碳水 體重趨勢 移動平均 正常區間 目標 已移除的機器',
+    ...sourcesOf(data.profile, data.metrics).map((id) => machineName(data.profile, id)),
     '重點分析 下週只改這一件事 這份報告沒有附摘要 沒有紀錄的那幾天不計入平均',
     '資料由這台裝置自己算 分析文字來自 AI 產生於',
     String(data.from || ''), String(data.to || ''),
@@ -160,7 +162,7 @@ export function renderPeriodReport(data) {
   drawCarbChart(ctx, PAD + HALF + GAP, y, summary, data.todayDate);
   y += H_CHART + GAP;
 
-  drawWeightChart(ctx, PAD, y, summary);
+  drawWeightChart(ctx, PAD, y, summary, data.profile);
   y += H_CHART + GAP;
 
   drawAnalysis(ctx, PAD, y, highlights, analysisH);
@@ -491,11 +493,10 @@ function drawCarbChart(ctx, x, y, summary, todayDate) {
 /* ── 區四 · 體重趨勢 ──
    兩台磅秤刻意不畫在同一條線上（它們有系統性偏差，混著比會得到假的斜率）。
    這張圖只畫 periodSummary 選中的那一台，另一台在說明裡標明被排除。 */
-function drawWeightChart(ctx, x, y, summary) {
+function drawWeightChart(ctx, x, y, summary, profile) {
   const wt = summary && summary.weight;
-  const srcLabel = wt && wt.source === 'gym' ? '健身房' : '家裡';
   const plot = chartFrame(ctx, x, y, INNER, '體 重 趨 勢',
-    wt ? `${srcLabel}那台 · 細線是每次量到的、粗線是 7 日移動平均` : '');
+    wt ? `${machineName(profile, wt.source)} · 細線是每次量到的、粗線是 7 日移動平均` : '');
 
   if (!wt || wt.points.length < 2) {
     text(ctx, '這段期間沒有兩筆以上的體重紀錄，畫不出趨勢。',
@@ -566,7 +567,7 @@ function drawWeightChart(ctx, x, y, summary) {
 
   // 點
   for (const p of wt.points) {
-    ctx.fillStyle = wt.source === 'gym' ? TK.seriesGym : TK.seriesHome;
+    ctx.fillStyle = wt.source === primaryOf(profile) ? TK.seriesGym : TK.seriesHome;
     ctx.beginPath();
     ctx.arc(xOf(p.date), yOf(p.value), 5, 0, Math.PI * 2);
     ctx.fill();

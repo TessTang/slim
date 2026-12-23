@@ -71,7 +71,7 @@ function normalizeFood(raw) {
 }
 
 function normalizeMetric(raw) {
-  const out = emptyMetric(raw.date, raw.source === 'home' ? 'home' : 'gym');
+  const out = emptyMetric(raw.date, raw.source);
   for (const f of METRIC_NUMBER_FIELDS) {
     if (Number.isFinite(raw[f])) out[f] = raw[f];
   }
@@ -167,14 +167,12 @@ export function createLocalStore(storageArg, uid) {
         .map((d) => normalizeDay(map[d], d));
     },
 
-    async getMetrics(date) {
+    async getMetrics(date, ids = ['gym', 'home']) {
       const map = read(K_METRICS, {});
-      const gym = map[`${date}__gym`];
-      const home = map[`${date}__home`];
-      return {
-        gym: gym ? normalizeMetric(gym) : null,
-        home: home ? normalizeMetric(home) : null,
-      };
+      return Object.fromEntries(ids.map((id) => {
+        const got = map[metricDocId({ date, source: id })];
+        return [id, got ? normalizeMetric(got) : null];
+      }));
     },
     async setMetric(metric) {
       const map = read(K_METRICS, {});

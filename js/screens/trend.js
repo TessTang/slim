@@ -1,11 +1,10 @@
 import { el, clear } from '../ui.js';
-import { SOURCES } from '../schema.js';
 import { addDays, dateRange, dayTotals, macroTargets, bandSide, movingAverage, measuredTdee } from '../nutrition.js';
 import { TRACKS, displayOf, trackOf, n0 } from '../tracks.js';
 import { TK, SANS } from '../tokens.js';
 import { profileOn } from '../snapshot.js';
 import { goalGaps } from '../goal-line.js';
-import { machineName } from '../machines.js';
+import { machineName, sourcesOf } from '../machines.js';
 import { card, sunkInput, pill } from '../skin.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
 
@@ -17,7 +16,10 @@ export const SERIES_STYLE = {
   gym: { color: TK.seriesGym, dash: 'none' },     // 健身房 MC-780MA：大目標，實線
   home: { color: TK.seriesHome, dash: '7 4' },    // 家裡簡易型：看變化，虛線
 };
-const SERIES_COLOR = { gym: SERIES_STYLE.gym.color, home: SERIES_STYLE.home.color };
+const BAR = SERIES_STYLE.gym.color;
+// 第 N 台機器的線。顏色都是 tokens 裡既有的，每一條的虛線樣式也不同。
+const LINES = [SERIES_STYLE.gym, SERIES_STYLE.home, { color: TK.accentDeep, dash: '2 4' }, { color: TK.ink62, dash: '10 4 2 4' }, { color: TK.accent2, dash: '14 4' }, { color: TK.alertInk, dash: '4 3' }];
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);   // 機器名稱是使用者打的，提示框用 innerHTML
 const ALERT = TK.alert;
 // 圖表現在放在白卡片裡，不再直接貼在檸檬底上，所以「貼底色的那層」要改用卡片色，
 // 否則原始點與終點標籤的白邊會在卡片上留下一圈黃色的量錶痕跡。
@@ -207,7 +209,7 @@ function lineChart({ dates, series, unit, decimals, goal, marked }) {
     if (seg.length >= 2) {
       const path = sv('path', {
         d: 'M' + seg.join(' L'), fill: 'none', stroke: s.color, 'stroke-width': 2,
-        'stroke-dasharray': (SERIES_STYLE[s.key] || {}).dash || 'none',
+        'stroke-dasharray': s.dash,
         'stroke-linejoin': 'round', 'stroke-linecap': 'round',
       });
       path.dataset.maLine = s.key;
@@ -237,7 +239,7 @@ function lineChart({ dates, series, unit, decimals, goal, marked }) {
       const raw = s.points.find((p) => p.date === d);
       const mav = (s.ma || []).find((p) => p.date === d);
       if (!raw || raw.value == null) return;
-      parts.push('<b>' + s.label + '</b> <span>' + raw.value.toFixed(decimals) + (unit ? ' ' + unit : '') + '</span>' +
+      parts.push('<b>' + esc(s.label) + '</b> <span>' + raw.value.toFixed(decimals) + (unit ? ' ' + unit : '') + '</span>' +
         (mav && mav.value != null ? ' · 均 <span>' + mav.value.toFixed(decimals) + '</span>' : ''));
     });
     if (!parts.length) return '';
@@ -341,7 +343,7 @@ function barChart({ dates, values, limits, limitLabel, unit, bandLo, bandHi, ban
     const y = yOf(v);
     const bar = sv('path', {
       d: barPath(x, y, bw, g.h - g.b - y, 4),
-      fill: over ? ALERT : SERIES_COLOR.gym,
+      fill: over ? ALERT : BAR,
     });
     bar.dataset.bar = d;
     svg.appendChild(bar);
@@ -517,8 +519,8 @@ export default {
       const gap = goalKey ? goalGaps(ctx.profile, state.allMetrics).find((x) => x.key === goalKey) : null;
       const dates = dateRange(state.from, state.to);
       const marked = new Set(goalKey === 'weightKg' && ctx.profile.trackPeriod ? state.days.filter((d) => d.period).map((d) => d.date) : []);
-      const series = ['gym', 'home'].map((k) => ({
-        key: k, label: SOURCES[k], color: SERIES_COLOR[k], points: pointsOf(k, read),
+      const series = sourcesOf(ctx.profile, state.metrics).map((k, i) => ({
+        key: k, label: machineName(ctx.profile, k), ...LINES[i % LINES.length], points: pointsOf(k, read),
       }));
       const used = series.filter((s) => s.points.length > 0);
       const box = E('div', { style: card() },
@@ -527,7 +529,7 @@ export default {
 
       if (!used.length) {
         box.appendChild(E('p', { style: { fontSize: '15px', lineHeight: '1.8', color: TK.ink70, padding: '20px 0' } },
-          '這段區間兩台機器都沒有資料，沒有線可以畫。先去「身體」記一次量測。'));
+          '這段區間沒有資料，沒有線可以畫。先去「身體」記一次量測。'));
         return box;
       }
       box.appendChild(lineChart({ dates, series: used, unit, decimals, goal: gap ? gap.goal : null, marked }));
@@ -540,7 +542,7 @@ export default {
       used.forEach((s) => {
         keys.push({
           swatch: s.color,
-          dash: (SERIES_STYLE[s.key] || {}).dash || 'none',
+          dash: s.dash,
           label: s.label + (s.hasLine ? ' · 均線與原始點' : ' · 只有原始點'),
           dot: !s.hasLine,
           pair: s.hasLine,
@@ -563,8 +565,8 @@ export default {
           }, s.label + ' ' + n + ' 筆 · 移動平均自 ' + maStart.date + ' 起算'));
         }
       });
-      box.appendChild(E('p', { style: { fontSize: '13px', color: TK.ink62 } },
-        '兩台的數值有系統性偏差，各自一條線，不混成一條，也不能互相比較。'));
+      if (series.length > 1) box.appendChild(E('p', { style: { fontSize: '13px', color: TK.ink62 } },
+        '不同機器的數值有系統性偏差，各自一條線，不混成一條，也不能互相比較。'));
       return box;
     }
 
@@ -625,11 +627,11 @@ export default {
         unit,
       });
       box.appendChild(chart);
-      const eaten = { swatch: SERIES_COLOR.gym, label: `當日${label === '熱量' ? '攝取' : label}`, block: true };
+      const eaten = { swatch: BAR, label: `當日${label === '熱量' ? '攝取' : label}`, block: true };
       box.appendChild(legend(band
         ? [
           { swatch: TK.accentSoft, label: '每日正常區間', block: true },
-          { swatch: SERIES_COLOR.gym, label: '落在區間內', block: true },
+          { swatch: BAR, label: '落在區間內', block: true },
           { swatch: TK.alert, label: '區間外（偏高或偏低）', block: true },
         ]
         : kind === 'plain' ? [eaten]
@@ -642,7 +644,7 @@ export default {
     }
 
     function tdeeBlock() {
-      const res = measuredTdee(state.days, state.metrics);
+      const res = measuredTdee(state.days, state.metrics, 14, ctx.profile);
       const tile = E('div', { style: card() },
         E('div', { style: { fontSize: '13px', color: TK.ink70, letterSpacing: '1px' } }, '實測 TDEE · 體重回歸'));
       if (!res) {

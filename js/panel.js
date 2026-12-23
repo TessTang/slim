@@ -2,7 +2,8 @@
 // 從頂部那顆狀態籤打開，是覆蓋層不是分頁：**不佔五格 tab、不改 hash**。
 // 裝的是三件事：模式與登入、備份（匯出與匯入）、Profile 的目標設定。
 
-import { MEALS, SOURCES, EXTRA_KEYS } from './schema.js';
+import { MEALS, EXTRA_KEYS } from './schema.js';
+import { machineName } from './machines.js';
 import { freezeDays } from './snapshot.js';
 import { todayKey } from './nutrition.js';
 import { el, clear, toast } from './ui.js';
@@ -12,6 +13,7 @@ import { clearAiResults } from './ai-job.js';
 import { cleanEmail } from './access.js';
 import { mountGoals, screenImport } from './panel-goals.js';
 import { mountDisplay } from './panel-display.js';
+import { mountMachines } from './panel-machines.js';
 import {
   FIRESTORE_RULES, RULES_WHERE, RULES_WHY, firestoreGuidance, firestoreErrorText, isQuietReason,
 } from './fberrors.js';
@@ -75,9 +77,9 @@ const BODY_KEYS = [
   'waistCm', 'armCm', 'hipCm', 'thighCm', 'calfCm',
 ];
 
-export function bodyCsv(metrics) {
+export function bodyCsv(metrics, profile) {
   const rows = (metrics || []).map((m) => [
-    m.date, SOURCES[m.source] || m.source,
+    m.date, machineName(profile, m.source),
     ...BODY_KEYS.map((k) => (m[k] == null ? '' : m[k])),
     m.note || '',
   ]);
@@ -217,7 +219,7 @@ export function openPanel(ctx) {
   const reread = async () => {
     profile = await store.strict.getProfile();
     profileUnread = false;
-    display.render();
+    display.render(); machines.render();
     if (typeof ctx.onProfileSaved === 'function') ctx.onProfileSaved(profile);
   };
 
@@ -257,6 +259,8 @@ export function openPanel(ctx) {
   };
   const display = mountDisplay(env);
   const goals = mountGoals(env);
+  env.onMachines = () => goals.reset();
+  const machines = mountMachines(env);
 
   const line = (k, v) => el('div', { class: 'panel-line' },
     el('span', null, k), el('span', { class: 'mono' }, v));
@@ -420,7 +424,7 @@ export function openPanel(ctx) {
               pending = null;
               profile = await store.strict.getProfile();
               profileUnread = false;
-              display.render(); goals.reset();
+              display.render(); goals.reset(); machines.render();
               toast(verdict.text, verdict.ok ? 'info' : 'alert');
               if (typeof ctx.onImported === 'function') ctx.onImported(profile);
               render();
@@ -509,7 +513,7 @@ export function openPanel(ctx) {
                 uploadPending = null;
                 profile = await store.strict.getProfile();
                 profileUnread = false;
-                display.render(); goals.reset();
+                display.render(); goals.reset(); machines.render();
                 toast(verdict.text, verdict.ok ? 'info' : 'alert');
                 if (typeof ctx.onImported === 'function') ctx.onImported(profile);
                 render();
@@ -629,7 +633,7 @@ export function openPanel(ctx) {
         el('button', {
           type: 'button', class: 'btn', dataset: { testid: 'export-csv-body' },
           onclick: (ev) => exportWith(ev.target, (dump) => {
-            download(backupName('body'), bodyCsv(dump.metrics), 'text/csv');
+            download(backupName('body'), bodyCsv(dump.metrics, dump.profile), 'text/csv');
           }),
         }, '匯出 CSV · 每日體組成與圍度')),
       importSection());
@@ -663,6 +667,7 @@ export function openPanel(ctx) {
         needLogin ? modeSection() : null,
         display.host,
         goals.host,
+        machines.host,
         needLogin ? null : modeSection(),
         membersSection(),
         uploadSection(),

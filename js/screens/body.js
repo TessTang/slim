@@ -1,10 +1,10 @@
 import { el, clear, fmt, toast } from '../ui.js';
-import { SOURCES } from '../schema.js';
+import { emptyMetric } from '../schema.js';
 import { rangeOf, personAge } from '../ranges.js';
 import { TK, SANS, MONO } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
 import { goalGaps } from '../goal-line.js';
-import { machineName } from '../machines.js';
+import { machineName, primaryOf, sourcesOf, machinesOf, typeOf } from '../machines.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
 
 const E = el;
@@ -76,6 +76,7 @@ const GYM_ROWS = [
   },
 ];
 
+const BASIC_ROWS = ['體重', 'BMI', '體脂率', '體脂肪量'];
 const HOME_ROWS = [
   { label: '體重', unit: 'kg', dec: 1, get: (m) => m.weightKg },
   { label: '體脂率', unit: '%', dec: 1, get: (m) => m.bodyFatPct },
@@ -169,9 +170,9 @@ export default {
   async mount(container, ctx) {
     const state = {
       // 看哪一台磅秤要活過切日期（mount 會整支重跑，原因見 view-prefs.js 檔頭）。
-      source: viewPref('body.source', 'gym', ['gym', 'home']),
+      source: primaryOf(ctx.profile),
       formOpen: false,
-      formSource: 'gym',
+      formSource: primaryOf(ctx.profile),
       formDate: ctx.date,
       draft: {},
       draftError: '',
@@ -180,8 +181,15 @@ export default {
       metrics: [],
     };
 
+    const main = primaryOf(ctx.profile);
+    let ids = [];            // 清單上的機器，加上已移除但還有紀錄的
+    const nameOf = (id) => machineName(ctx.profile, id);
+    const fieldsOf = (id) => (typeOf(ctx.profile, id) === 'pro' ? GYM_FIELDS : HOME_FIELDS).concat(GIRTH_FIELDS);
+
     async function load() {
       state.metrics = await ctx.store.listMetrics('2000-01-01', ctx.date);
+      ids = sourcesOf(ctx.profile, state.metrics);
+      if (!ids.includes(state.source)) state.source = main;
     }
 
     function seriesOf(source) {
@@ -207,7 +215,7 @@ export default {
       state.existing = null;
       renderFields();
       try {
-        got = await ctx.store.strict.getMetrics(state.formDate);
+        got = await ctx.store.strict.getMetrics(state.formDate, [state.formSource]);
       } catch (err) {
         failed = String((err && err.message) || err);
       }
@@ -216,7 +224,7 @@ export default {
       state.draftLoading = false;
       const existing = got ? got[state.formSource] : null;
       const draft = {};
-      const fields = (state.formSource === 'gym' ? GYM_FIELDS : HOME_FIELDS).concat(GIRTH_FIELDS);
+      const fields = fieldsOf(state.formSource);
       fields.forEach((f) => {
         draft[f.key] = existing && existing[f.key] != null ? String(existing[f.key]) : '';
       });
@@ -226,18 +234,11 @@ export default {
     }
 
     function parseDraft() {
-      const out = {
-        date: state.formDate,
-        source: state.formSource,
-        weightKg: null, bodyFatPct: null, muscleKg: null, smmKg: null,
-        ffmKg: null, bmrKcal: null, visceral: null, ecwRatio: null, metabolicAge: null,
-        waistCm: null, armCm: null, hipCm: null, thighCm: null, calfCm: null,
-        // 表單上沒有備註欄，所以原本寫的要帶著走，不能存成空的。
-        note: (state.existing && state.existing.note) || '',
-      };
+      // 從原本那一筆開始改：表單上沒有的欄位要帶著走，不能存成空的。
+      const out = { ...emptyMetric(state.formDate, state.formSource), ...(state.existing || {}) };
       Object.keys(state.draft).forEach((k) => {
         const raw = String(state.draft[k]).trim();
-        if (raw === '') return;
+        if (raw === '') { out[k] = null; return; }
         const n = Number(raw);
         if (Number.isFinite(n)) out[k] = n;
       });
@@ -245,8 +246,8 @@ export default {
     }
 
     function machineTabs() {
-      return E('div', { role: 'tablist', style: card({ display: 'flex', padding: '6px', gap: '6px' }) },
-        ...['gym', 'home'].map((id) => {
+      return E('div', { role: 'tablist', style: card({ display: 'grid', gridTemplateColumns: ids.length > 1 ? '1fr 1fr' : '1fr', padding: '6px', gap: '6px' }) },
+        ...ids.map((id) => {
           const latest = latestOf(id);
           const count = seriesOf(id).length;
           const selected = id === state.source;
@@ -268,7 +269,7 @@ export default {
                 background: selected ? TK.ink : TK.onBoard,
                 color: selected ? TK.paper : TK.ink,
               }),
-            }, SOURCES[id]),
+            }, nameOf(id)),
             E('span', {
               style: { display: 'block', fontSize: '12px', color: TK.ink62, marginTop: '6px', fontFamily: MONO },
             }, latest ? latest.date + ' · 共 ' + count + ' 筆' : '尚無資料'));
@@ -276,11 +277,10 @@ export default {
     }
 
     function alertBlock() {
-      const gym = muscleDrop(seriesOf('gym'));
-      const home = gym ? null : muscleDrop(seriesOf('home'));
-      const drop = gym || home;
-      if (!drop) return null;
-      const where = gym ? SOURCES.gym : SOURCES.home;
+      const at = [main, ...ids].find((id) => muscleDrop(seriesOf(id)));
+      if (!at) return null;
+      const drop = muscleDrop(seriesOf(at));
+      const where = nameOf(at);
       return E('div', {
         dataset: { muscleAlert: '1' }, role: 'alert',
         style: card({ background: TK.alertSoft, borderLeft: `4px solid ${TK.alert}`, padding: '13px 16px' }),
@@ -381,7 +381,7 @@ export default {
         onchange: (e) => { state.formSource = e.target.value; loadDraft(); },
         style: sunkInput({ fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
       },
-        ...['gym', 'home'].map((id) => E('option', { value: id }, SOURCES[id])));
+        ...machinesOf(ctx.profile).map((m) => E('option', { value: m.id }, m.name)));
       sel.value = state.formSource;
       return sel;
     }
@@ -440,11 +440,11 @@ export default {
           style: { fontSize: '14px', lineHeight: '1.7', color: TK.ink70, margin: '10px 0 0' },
         }, '日期還沒選好。請選 ' + ctx.date + ' 或更早的日期。')];
       }
-      const fields = (state.formSource === 'gym' ? GYM_FIELDS : HOME_FIELDS).concat(GIRTH_FIELDS);
+      const fields = fieldsOf(state.formSource);
       return [
         ...fields.map(field),
         E('p', { style: { fontSize: '13px', lineHeight: '1.7', color: TK.ink70, margin: '10px 0 0' } },
-          '留白的欄位不會寫入（存成 null），不會變成 0。日期可以往前選，補記過去的量測。'),
+          '留白的欄位不會寫入（存成 null），不會變成 0。日期可以往前選，補記過去的量測。盡量固定同一台機器和時段，早上空腹、上完廁所再量。'),
         state.draftError
           ? E('div', {
             role: 'alert', dataset: { draftError: '1' },
@@ -476,7 +476,7 @@ export default {
               setViewPref('body.source', state.formSource);
               await load();
               render();
-              toast('已存入 ' + SOURCES[state.formSource] + ' ' + state.formDate, 'ok');
+              toast('已存入 ' + nameOf(state.formSource) + ' ' + state.formDate, 'ok');
             },
             style: solidBtn(),
           }, state.draftLoading ? '讀取中' : '存檔')),
@@ -510,25 +510,27 @@ export default {
       return E('p', { style: { fontSize: '14px', lineHeight: '1.7', color: TK.ink70, margin: '10px 18px 0' } }, text);
     }
 
-    function gymBody(metric) {
-      if (!metric) {
+    // 主要機器看絕對值與目標；其他的只看趨勢。
+    function machineBody(id, metric) {
+      const name = nameOf(id);
+      const pro = typeOf(ctx.profile, id) === 'pro';
+      if (id !== main && !pro) {
         return E('div', {},
-          note(SOURCES.gym + ' 還沒有任何一筆。這台是大目標的基準，看絕對值；家裡那台的數值和它有系統性偏差，兩台分開存、分開看。'));
+          note('這台只看趨勢，不看絕對值。它和 ' + nameOf(main) + ' 有系統性偏差，所以分開存、圖上也是獨立的線，數字不能互相比較，' + (hasGoal() ? '也不能拿來對目標。' : '看走勢就好。')),
+          metric ? metricTable(HOME_ROWS, metric) : note('還沒有任何一筆。'),
+          girthBlock(metric));
       }
+      if (!metric) {
+        return E('div', {}, note(name + ' 還沒有任何一筆。' + (id === main ? '這台是主要機器，看絕對值' + (hasGoal() ? '與目標達成。' : '。') : '')
+          + (ids.length > 1 ? '不同機器的數值有系統性偏差，分開存、分開看。' : '')));
+      }
+      // 家用體重計沒有細項，不列一整排空的。
+      const rows = pro ? GYM_ROWS : GYM_ROWS.filter((r) => BASIC_ROWS.includes(r.label) || r.get(metric, ctx.profile) != null);
       return E('div', {},
-        note('量測日 ' + metric.date + ' · 這台看絕對值' + (hasGoal() ? '與目標達成' : '')),
-        metricTable(GYM_ROWS, metric),
+        note('量測日 ' + metric.date + ' · ' + (id === main ? '這台看絕對值' + (hasGoal() ? '與目標達成' : '') : '這台不是主要機器，不拿來對目標')),
+        metricTable(rows, metric),
         E('div', { style: card({ marginTop: '12px' }) },
           E('p', { style: { fontSize: '14px', lineHeight: '1.7', color: TK.ink70, margin: '0' } }, verdictText(metric))),
-        girthBlock(metric));
-    }
-
-    function homeBody(metric) {
-      return E('div', {},
-        note('這台只看趨勢，不看絕對值。它和 ' + SOURCES.gym + ' 有系統性偏差，所以兩台分開存、圖上也是兩條獨立的線，數字不能互相比較，' + (hasGoal() ? '也不能拿來對目標。' : '看走勢就好。')),
-        metric
-          ? metricTable(HOME_ROWS, metric)
-          : note('還沒有任何一筆。'),
         girthBlock(metric));
     }
 
@@ -539,12 +541,12 @@ export default {
       const root = E('div', { style: { background: TK.paper, color: TK.ink, fontFamily: SANS, minHeight: '100%' } });
       root.appendChild(E('div', { style: { padding: '10px 18px 12px', borderBottom: `1px solid ${TK.line}` } },
         E('div', { style: { fontSize: '19px', fontWeight: '700', letterSpacing: '0.5px' } }, '身體'),
-        E('div', { style: { fontSize: '13px', color: TK.ink70, marginTop: '2px' } }, '兩台機器分開存、分開看，數值不互通')));
+        E('div', { style: { fontSize: '13px', color: TK.ink70, marginTop: '2px' } }, ids.length > 1 ? '每台機器分開存、分開看，數值不互通' : '體組成與圍度')));
       root.appendChild(machineTabs());
       if (alertEl) root.appendChild(alertEl);
       const goals = goalBlock();
       if (goals) root.appendChild(goals);
-      root.appendChild(state.source === 'gym' ? gymBody(metric) : homeBody(metric));
+      root.appendChild(machineBody(state.source, metric));
       if (state.formOpen) {
         root.appendChild(formBlock());
       } else {
@@ -554,7 +556,7 @@ export default {
             dataset: { openForm: '1' },
             onclick: () => {
               state.formOpen = true;
-              state.formSource = state.source;
+              state.formSource = machinesOf(ctx.profile).some((m) => m.id === state.source) ? state.source : main;
               state.formDate = ctx.date;
               state.dateBad = false;
               render();
@@ -572,6 +574,7 @@ export default {
     }
 
     await load();
+    state.source = viewPref('body.source', main, ids);
     render();
   },
 };

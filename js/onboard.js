@@ -8,6 +8,7 @@
 import { el, clear, toast } from './ui.js';
 import { refButton } from './reflight.js';
 import { macroTargets } from './nutrition.js';
+import { machinesOf, primaryOf } from './machines.js';
 import { emptyMetric, nowIso } from './schema.js';
 import { saveProfile } from './snapshot.js';
 import {
@@ -304,8 +305,9 @@ export function openOnboard(opts) {
       // 先存體重再存回答：中途斷線的話 onboardedAt 還沒寫，下次會再問一次，不會少一筆體重。
       if (askBody) {
         const b = body();
-        const id = b.bmrKcal || b.ffmKg ? 'gym' : 'home';
-        const old = (await store.strict.getMetrics(today))[id];
+        const type = b.bmrKcal || b.ffmKg ? 'pro' : 'home';
+        const id = (machinesOf(p0).find((m) => m.type === type) || { id: primaryOf(p0) }).id;
+        const old = (await store.strict.getMetrics(today, [id]))[id];
         await store.strict.setMetric({
           ...(old || emptyMetric(today, id)), weightKg: b.weightKg, ...(b.bmrKcal ? { bmrKcal: b.bmrKcal } : {}), ...(b.ffmKg ? { ffmKg: b.ffmKg } : {}),
         });

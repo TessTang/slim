@@ -922,3 +922,16 @@ table.data.ref.is-grid th, table.data.ref.is-grid td { padding-left: 5px; paddin
   .readout { min-width: 0; }
   .readout-num { flex-wrap: wrap; }
 }
+
+/* 設定頁：量測機器 */
+.mach { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line-faint); }
+.mach b { display: block; font-size: var(--fs-body); overflow-wrap: anywhere; }
+.mach small { font-size: var(--fs-tiny); color: var(--ink-62); }
+.mach-side { display: flex; align-items: center; flex: none; gap: 4px; }
+.mach .pill { font-size: var(--fs-tiny); padding: 1px 9px; }
+.mach-form { background: var(--card-sunk); }
+.mach-form .choice, .mach-form .panel-input input.sunk-input { background: var(--card); }
+.mach-form .choice[aria-pressed='true'] { background: var(--paper); }
+.panel-input input.is-text { width: 170px; text-align: left; font-family: inherit; }
+.panel-btns.is-two { grid-template-columns: 1fr 1fr; }
+.panel-btns.is-two:empty { display: none; }

@@ -288,7 +288,7 @@ export default {
         ]);
         st.prompt = buildReportPrompt({
           profile: ctx.profile, days, metrics,
-          measuredTdee: measuredTdee(days, metrics, Math.min(st.periodDays, 14)),
+          measuredTdee: measuredTdee(days, metrics, Math.min(st.periodDays, 14), ctx.profile),
           includePeriod: withPeriod(),
         });
       }
@@ -566,7 +566,7 @@ export default {
           ]);
           return buildReportPrompt({
             profile: ctx.profile, days, metrics,
-            measuredTdee: measuredTdee(days, metrics, Math.min(st.periodDays, 14)),
+            measuredTdee: measuredTdee(days, metrics, Math.min(st.periodDays, 14), ctx.profile),
             includePeriod: withPeriod(),
           });
         },
@@ -928,7 +928,7 @@ export default {
         const data = {
           from, to, profile: ctx.profile, days, metrics,
           summary: periodSummary(ctx.profile, days, metrics),
-          tdee: measuredTdee(days, metrics, Math.min(rm.periodDays, 14)),
+          tdee: measuredTdee(days, metrics, Math.min(rm.periodDays, 14), ctx.profile),
           highlights: parseReportHighlights(st.report),
           todayDate: ctx.date,
           generatedAt: new Date(),

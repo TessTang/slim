@@ -261,15 +261,10 @@ export async function createFirestoreStore(handle) {
       return snap.docs.map((d) => normalizeDay(d.data(), d.id));
     },
 
-    async getMetrics(date) {
-      const [gym, home] = await allOrFirstError([
-        () => F.getDoc(docRef('metrics', `${date}__gym`)),
-        () => F.getDoc(docRef('metrics', `${date}__home`)),
-      ]);
-      return {
-        gym: gym.exists() ? gym.data() : null,
-        home: home.exists() ? home.data() : null,
-      };
+    // 一台一份文件逐一讀，不用查詢：離線時查詢會回「沒有」，直接讀才會說讀不到。
+    async getMetrics(date, ids = ['gym', 'home']) {
+      const got = await allOrFirstError(ids.map((id) => () => F.getDoc(docRef('metrics', metricDocId({ date, source: id })))));
+      return Object.fromEntries(ids.map((id, i) => [id, got[i].exists() ? got[i].data() : null]));
     },
     async setMetric(metric) {
       const next = { ...metric, note: metric.note || '', updatedAt: nowIso() };
@@ -345,7 +340,7 @@ export async function createFirestoreStore(handle) {
     getDay: (date) => normalizeDay(null, date),
     setDay: (date, day) => ({ ...normalizeDay(day, date), date }),
     listDays: () => [],
-    getMetrics: () => ({ gym: null, home: null }),
+    getMetrics: (date, ids = ['gym', 'home']) => Object.fromEntries(ids.map((id) => [id, null])),
     setMetric: (metric) => ({ ...metric }),
     listMetrics: () => [],
     exportAll: () => ({
