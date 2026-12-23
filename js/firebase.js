@@ -16,6 +16,7 @@
 import {
   DEFAULT_PROFILE, normalizeDay, metricDocId, newId, nowIso, METRIC_NUMBER_FIELDS,
 } from './schema.js';
+import { sortFoods } from './schema.js';
 import { toast } from './ui.js';
 import { firestoreErrorText } from './fberrors.js';
 
@@ -221,12 +222,7 @@ export async function createFirestoreStore(handle) {
 
     async listFoods() {
       const snap = notFromEmptyCache(await F.getDocs(colRef('foods')));
-      const list = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
-      return list.sort((a, b) => {
-        const diff = (b.useCount || 0) - (a.useCount || 0);
-        if (diff !== 0) return diff;
-        return String(a.name).localeCompare(String(b.name), 'zh-Hant');
-      });
+      return sortFoods(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
     },
     async upsertFood(food) {
       const id = food.id || newId('food');
@@ -296,14 +292,16 @@ export async function createFirestoreStore(handle) {
 
     async exportAll() {
       const [profile, foods, daySnap, metricSnap] = await allOrFirstError([
-        () => raw.getProfile(),
-        () => raw.listFoods(),
-        () => F.getDocs(colRef('days')),
-        () => F.getDocs(colRef('metrics')),
+        // 匯出一律問伺服器。離線時的快取可能只有一部分，匯出來卻長得像完整備份，
+        // 等到要還原才發現少了幾個月，那時已經來不及了。
+        () => F.getDocFromServer(docRef('profile', 'me')),
+        () => F.getDocsFromServer(colRef('foods')),
+        () => F.getDocsFromServer(colRef('days')),
+        () => F.getDocsFromServer(colRef('metrics')),
       ]);
       return {
-        profile,
-        foods,
+        profile: { ...DEFAULT_PROFILE, ...(profile.exists() ? profile.data() : {}) },
+        foods: sortFoods(foods.docs.map((d) => ({ ...d.data(), id: d.id }))),
         days: daySnap.docs.map((d) => normalizeDay(d.data(), d.id)).sort((a, b) => a.date.localeCompare(b.date)),
         metrics: metricSnap.docs.map((d) => d.data()).sort((a, b) => a.date.localeCompare(b.date)),
         exportedAt: nowIso(),

@@ -9,7 +9,7 @@
 
 import {
   DEFAULT_PROFILE, emptyDay, normalizeDay, emptyMetric, metricDocId,
-  newId, nowIso, METRIC_NUMBER_FIELDS,
+  newId, nowIso, METRIC_NUMBER_FIELDS, sortFoods,
 } from './schema.js';
 import { fbFallback } from './fberrors.js';
 
@@ -39,14 +39,6 @@ function usableStorage(candidate) {
   } catch (err) {
     return memoryStorage();
   }
-}
-
-function sortFoods(list) {
-  return list.slice().sort((a, b) => {
-    const d = (b.useCount || 0) - (a.useCount || 0);
-    if (d !== 0) return d;
-    return String(a.name).localeCompare(String(b.name), 'zh-Hant');
-  });
 }
 
 function normalizeFood(raw) {

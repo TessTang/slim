@@ -146,3 +146,12 @@ export function mealLabel(key) {
   const hit = MEALS.find((m) => m.key === key);
   return hit ? hit.label : key;
 }
+
+// 食物庫的排序：用得多的在前，一樣多的照名字。本機與雲端共用。
+export function sortFoods(list) {
+  return list.slice().sort((a, b) => {
+    const d = (b.useCount || 0) - (a.useCount || 0);
+    if (d !== 0) return d;
+    return String(a.name).localeCompare(String(b.name), 'zh-Hant');
+  });
+}

@@ -480,33 +480,40 @@ export function openPanel(ctx) {
           }, '取消'))));
   }
 
+  // 三顆匯出鈕共用。讀不到就不產生檔案：一份空的備份檔比沒有備份更糟。
+  async function exportWith(btn, make) {
+    btn.disabled = true;
+    try {
+      const dump = await store.strict.exportAll();
+      make(dump);
+      toast(`已匯出：食物 ${dump.foods.length} 筆、每日紀錄 ${dump.days.length} 天、量測 ${dump.metrics.length} 筆`, 'info');
+    } catch (err) {
+      toast(`沒有匯出，也沒有產生檔案。${(err && err.message) || err}`, 'alert');
+    }
+    btn.disabled = false;
+  }
+
   function backupSection() {
     return sec('備份',
       '免費方案沒有自動備份，匯出是唯一的備份手段。JSON 是可以還原的完整備份，CSV 是給 Excel 看的。',
       el('div', { class: 'panel-btns' },
         el('button', {
           type: 'button', class: 'btn-solid', dataset: { testid: 'export-json' },
-          onclick: async () => {
-            const dump = await store.exportAll();
+          onclick: (ev) => exportWith(ev.target, (dump) => {
             download(backupName('json'), JSON.stringify(dump, null, 2), 'application/json');
-            toast('已匯出 JSON 備份', 'info');
-          },
+          }),
         }, '匯出 JSON（完整備份）'),
         el('button', {
           type: 'button', class: 'btn', dataset: { testid: 'export-csv-diet' },
-          onclick: async () => {
-            const dump = await store.exportAll();
+          onclick: (ev) => exportWith(ev.target, (dump) => {
             download(backupName('diet'), dietCsv(dump.days), 'text/csv');
-            toast('已匯出飲食明細 CSV', 'info');
-          },
+          }),
         }, '匯出 CSV · 每日飲食明細'),
         el('button', {
           type: 'button', class: 'btn', dataset: { testid: 'export-csv-body' },
-          onclick: async () => {
-            const dump = await store.exportAll();
+          onclick: (ev) => exportWith(ev.target, (dump) => {
             download(backupName('body'), bodyCsv(dump.metrics), 'text/csv');
-            toast('已匯出體組成 CSV', 'info');
-          },
+          }),
         }, '匯出 CSV · 每日體組成與圍度')),
       importSection());
   }
