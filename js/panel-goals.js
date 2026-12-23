@@ -10,7 +10,7 @@ import { macroTargets, addDays } from './nutrition.js';
 import { bodyFrom } from './machines.js';
 import { saveProfile } from './snapshot.js';
 import {
-  GOALS, ACTIVITY, PACE, CONDITIONS, PROTEIN_PER_KG, recommend, checkTargets, missingAnswers, cutBlock, ageOf,
+  GOALS, ACTIVITY, PACE, CONDITIONS, PROTEIN_PER_KG, recommend, checkTargets, isMinor, missingAnswers, cutBlock, ageOf,
   proteinWeight, goalWeightOf, weightForBodyFat, planForDate, weeksFor, basisOf, recheckReason, carbBand,
 } from './targets.js';
 
@@ -81,11 +81,13 @@ export function screenImport(incoming, current, metrics, today) {
   if (!incoming) return { profile: incoming, dropped: [] };
   const out = { ...incoming };
   const dropped = [];
+  if (out.birthYm && isMinor({ birthYm: out.birthYm }, today)) { delete out.birthYm; dropped.push('未滿 18 歲不能使用這個 App，出生年月沒有匯入'); }
   // 一次只拿掉一欄再重新檢查：熱量 300 會讓蛋白質看起來也超標，但蛋白質本身沒有錯。
   for (;;) {
     const merged = { ...current, ...out };
     const c = checkTargets(merged, checkCtx(merged, bodyFrom(metrics, merged), today));
-    const hit = c.faults.find(({ field }) => field in out && out[field] !== current[field]);
+    // 需要醫師確認的數字，匯入時沒有地方可以勾，所以也不收，請他到設定自己填。
+    const hit = c.faults.concat(c.asks).find(({ field }) => field in out && out[field] !== current[field]);
     if (!hit) return { profile: out, dropped };
     delete out[hit.field];
     dropped.push(hit.text);
@@ -188,7 +190,8 @@ export function mountGoals(env) {
     let gapText = '';
     if (body && isNum(body.weightKg) && to) {
       const gap = body.weightKg - to;
-      if (gap > 0.05) {
+      if (gap > 0.05 && cutBlock(next, body, ageOf(next, today))) gapText = '你目前的狀況不提供減脂，先不要照這個目標減重。';
+      else if (gap > 0.05) {
         const wk = rec.ok && isNum(next.kcalTargetBase) ? weeksFor(gap, rec.tdee - next.kcalTargetBase) : null;
         gapText = `還要減 ${n1(gap)} kg${wk ? `，照現在的熱量最快約 ${wk} 週` : ''}。${gap > body.weightKg * 0.1 ? `要減的比較多，先以 ${n1(body.weightKg * 0.9)} kg 當第一階段。` : ''}`;
       } else gapText = gap < -0.05 ? `比現在多 ${n1(-gap)} kg。` : '已經達成。';

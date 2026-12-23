@@ -3,6 +3,7 @@
 import { MEALS, EXTRA_KEYS, copyDayItem, foodIdentityKey } from '../schema.js';
 import { machineName } from '../machines.js';
 import { profileOn, stampTargets, saveProfile } from '../snapshot.js';
+import { safetyReason, unsafeTargets } from '../targets.js';
 import { recapDue, weekStats, adviceFor } from '../recap.js';
 import {
   dayTotals, mealTotals, kcalCeiling, macroTargets, bandSide, carbSharePct, proteinGap,
@@ -105,6 +106,12 @@ export default {
       const root = E('div', { style: { background: TK.paper, color: TK.ink, fontFamily: SANS, minHeight: '100%' } });
 
       root.appendChild(header(lastMetric, ctx.date));
+      const body = lastMetric ? { weightKg: lastMetric.weightKg } : null;
+      const unsafe = isToday() && safetyReason(ctx.profile, body, ctx.date) ? unsafeTargets(ctx.profile, body, ctx.date) : [];
+      if (unsafe.length) {
+        root.appendChild(E('div', { role: 'status', dataset: { testid: 'safety-note' }, style: card({ background: TK.alertSoft, padding: '12px 16px', fontSize: '14px', lineHeight: '1.7' }) },
+          `${safetyReason(ctx.profile, body, ctx.date)}先不要照現在的${unsafe.join('、')}，請到右上角的「資料與設定」更新。`));
+      }
       if (recap) root.appendChild(recapCard());
       if (show.num.length) root.appendChild(readouts(tracks, show.num, toggle));
       if (show.bar.length) root.appendChild(gauges(tracks, show.bar, toggle));

@@ -81,6 +81,7 @@ import {
 import { canUse, refreshAccess } from './js/access.js';
 import { clearAiResults } from './js/ai-job.js';
 import { needsOnboard, openOnboard } from './js/onboard.js';
+import { isMinor } from './js/targets.js';
 import { bodyFrom } from './js/machines.js';
 
 const SCREENS = [
@@ -455,6 +456,12 @@ window.addEventListener('hashchange', () => {
   if (app.store.configured && !app.store.user) {
     showGate();
     window.slim = app;
+    return;
+  }
+
+  if (uid && isMinor(app.profile, today())) {
+    stopCard('未滿 18 歲不能使用', el('p', { class: 'gate-p' }, '你填的出生年月未滿 18 歲。填錯的話請聯絡站長。'),
+      el('button', { type: 'button', class: 'gate-btn', dataset: { testid: 'stop-out' }, onclick: async () => { await app.store.signOut(); clearAiResults(); location.reload(); } }, '登出'));
     return;
   }
 

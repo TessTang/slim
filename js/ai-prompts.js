@@ -1,6 +1,7 @@
 // AI 剪貼簿橋接：提示詞產生與 AI 回覆解析／驗證。
 // 純邏輯，不碰 DOM、不碰 store。照片永遠不進這裡，只走剪貼簿。
-import { machineName, primaryOf, sourcesOf } from './machines.js';
+import { machineName, primaryOf, sourcesOf, bodyFrom } from './machines.js';
+import { cutBlock } from './targets.js';
 import { PARTS, usedParts, girthOf } from './girths.js';
 import { MEALS, foodIdentityKey } from './schema.js';
 import { foodFromPortion } from './nutrition.js';
@@ -136,10 +137,13 @@ const ESTIMATE_LEAN = {
   keep: '**蛋白質請抓準**；克數不確定時取最可能的數字，不要刻意高估或低估。',
 };
 
-// 健康狀況不送出去，但有飲食障礙病史的人不該收到減脂導向的說法。
-function effectiveGoal(profile) {
+// 健康狀況不送出去，但不提供減脂的人（懷孕、病史、過瘦…）不該收到減脂導向的說法。
+// 沒有量測可以看的時候，用存目標當時的體重判斷。
+const noCut = (p, body) => !!cutBlock(p, body || (p && p.targetsBasis), null);
+function effectiveGoal(profile, body) {
   const p = profile || {};
   if (Array.isArray(p.conditions) && p.conditions.includes('eatingDisorder')) return 'keep';
+  if (p.goal === 'cut' && noCut(p, body)) return 'keep';
   return p.goal === 'cut' || p.goal === 'gain' ? p.goal : 'keep';
 }
 
@@ -227,7 +231,9 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee, includ
   const mine = machines[0].rows;
   const latestGym = mine.length ? mine[mine.length - 1] : BASELINE_METRIC;
 
-  const goal = effectiveGoal(p);
+  const body = bodyFrom(metricList, p);
+  const blocked = noCut(p, body.weightKg ? body : null);
+  const goal = effectiveGoal(p, body.weightKg ? body : null);
   const lastDate = dayList.length ? dayList[dayList.length - 1].date : todayIsoDate();
   const age = personAge(p, lastDate);
   // 沒有設的目標整項略過：寫 0 會讓 AI 真的拿 0 去算達成率。
@@ -238,7 +244,7 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee, includ
     p.tdeeFormula ? `公式估 TDEE ${p.tdeeFormula} kcal`
       + (!p.activity && isNum(p.activityFactor) ? `（活動係數 ${num(p.activityFactor, 3)}）` : '') : '',
   ].filter(Boolean);
-  const stage = [
+  const stage = blocked ? [] : [
     p.goalBodyFatPct ? `體脂 ${num(p.goalBodyFatPct)}%` : '',
     p.goalWeightKg ? `體重 ${num(p.goalWeightKg)} kg` : '',
   ].filter(Boolean);
@@ -256,7 +262,7 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee, includ
     '## 我是誰',
     `- 年齡 ${age === null ? '未提供' : `${age} 歲`}，性別 ${{ male: '男性', female: '女性' }[p.sex] || '未提供'}，` +
       `身高 ${isNum(p.heightCm) ? `${num(p.heightCm)} cm` : '未提供'}`,
-    `- 目標方向：${{ cut: '減脂', gain: '增肌', keep: '維持' }[p.goal] || '沒有設定，請不要自己假設我要減重'}`,
+    `- 目標方向：${p.goal ? { cut: '減脂', gain: '增肌', keep: '維持' }[goal] : '沒有設定，請不要自己假設我要減重'}${p.goal && blocked ? '，請不要建議我減重' : ''}`,
     targets.length ? `- ${targets.join('、')}` : '- 我沒有設每日目標，請不要自己補一個，也不要算達成率',
     ...(stage.length ? [`- 階段目標：${stage.join('、')}`] : []),
     ...(latestGym.date ? [

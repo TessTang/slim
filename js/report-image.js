@@ -345,7 +345,8 @@ function trackLook(t, totals, macro) {
   }
   return {
     ...look,
-    den: `/ ${thou(t.target)} ${t.unit}${t.floorMin ? ` · 最低 ${thou(t.floorMin)}` : ''}`,
+    // 有下限時不寫單位，否則一行放不下，下限的數字會被切掉。
+    den: t.floorMin ? `/ ${thou(t.target)} · 最低 ${thou(t.floorMin)}` : `/ ${thou(t.target)} ${t.unit}`,
     mark: t.floorMin ? t.floorMin / t.target : null,
     // 有氧只回補一半（2026-12-22）。這裡要寫加回去的那個數，寫原始的有氧數字會
     // 讓「基礎 ＋ 有氧」加起來不等於上限——圖片是拿出去給人看的，算式錯特別明顯。

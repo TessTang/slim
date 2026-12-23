@@ -12,7 +12,7 @@ import { machinesOf, primaryOf } from './machines.js';
 import { emptyMetric, nowIso } from './schema.js';
 import { saveProfile } from './snapshot.js';
 import {
-  GOALS, ACTIVITY, PACE, CONDITIONS, KCAL_PER_KG, recommend, checkTargets, isMinor, ageOf, bmrOf, basisOf, cutBlock,
+  GOALS, ACTIVITY, PACE, CONDITIONS, KCAL_PER_KG, recommend, checkTargets, isMinor, ageOf, bmrOf, basisOf, cutBlock, unsafeTargets, safetyReason,
 } from './targets.js';
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -276,7 +276,8 @@ export function openOnboard(opts) {
     });
   }
   let asked = false;
-  const pendingDoctor = (rec, t) => (asked ? checkAll(rec, t).doctor : []);
+  let kept = [];   // 按了「目標不變」但目前狀況不適合照用的那幾項
+  const pendingDoctor = (rec, t) => (kept.length ? [`${kept.join('、')}維持原本的數字`] : asked ? checkAll(rec, t).doctor : []);
   const doctorBox = (list) => el('label', { class: 'recap-tip check-row' },
     el('input', { type: 'checkbox', checked: doctorOk, dataset: { testid: 'wiz-doctor' }, onchange: (ev) => { doctorOk = ev.target.checked; } }),
     el('span', null, el('b', null, '這是醫師或營養師給我的數字'), el('br'), `${list.join('；')}。`));
@@ -297,6 +298,17 @@ export function openOnboard(opts) {
       if (c.errors.length) { fail(`${c.errors[0]}。`); return; }
       if (c.doctor.length && !doctorOk) { asked = true; fail('有數字比較低，請確認是醫師或營養師給的，再勾選上面那一格。'); return; }
       patch = { ...patch, pace: rec.goal === 'cut' ? rec.pace : a.pace, ...adoptPatch(rec, answers(), body(), today, edited) };
+    }
+    if (!adopt) {
+      const after = { ...p0, ...patch };
+      const same = (p) => (p.conditions || []).slice().sort().join(',');
+      const unsafe = same(p0) !== same(after) || safetyReason(after, body(), today) ? unsafeTargets(after, body(), today) : [];
+      if (unsafe.length && !doctorOk) {
+        kept = unsafe;
+        fail(`你現在的狀況不適合照用原本的${unsafe.join('、')}。請採用新的數字，或勾選上面那一格再存。`);
+        return;
+      }
+      if (unsafe.length) patch.targetsBasis = basisOf(after, body(), today);
     }
     if (!p0.onboardedAt) patch.onboardedAt = nowIso();
     const btns = root.querySelectorAll('.wiz-nav button');
@@ -336,7 +348,7 @@ export function openOnboard(opts) {
     if (!a.activity) { fail('請選平常的活動量。'); return; }
     if (a.resistance === null) { fail('請選有沒有固定做重量訓練。'); return; }
     if (!a.conditions) { fail('健康狀況也要選，沒有的話請選「以上皆無」。'); return; }
-    edited = {}; editing = false; doctorOk = false; asked = false;
+    edited = {}; editing = false; doctorOk = false; asked = false; kept = [];
     go(4);
   }
 

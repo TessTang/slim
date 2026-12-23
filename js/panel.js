@@ -4,7 +4,7 @@
 
 import { MEALS, EXTRA_KEYS } from './schema.js';
 import { machineName } from './machines.js';
-import { freezeDays } from './snapshot.js';
+import { freezeDays, restampToday } from './snapshot.js';
 import { todayKey } from './nutrition.js';
 import { el, clear, toast } from './ui.js';
 import { createLocalStore } from './store.js';
@@ -394,7 +394,15 @@ export function openPanel(ctx) {
     data.profile = r.profile;
     return r.dropped;
   }
-  const withLeft = (v, left) => (left.length ? { ...v, text: `${v.text}。這幾項目標沒有匯入，因為數字不合理：${left.join('；')}` } : v);
+  const withLeft = (v, left) => (left.length ? { ...v, text: `${v.text}。這幾項沒有匯入，因為數字不合理，或要先確認是醫師或營養師給的（可以到設定自己填）：${left.join('；')}` } : v);
+
+  // 匯入的目標也要套用到今天，跟在設定頁改目標一樣。檔案裡今天那一天自己帶著目標的話就照檔案的。
+  async function followToday(data) {
+    if (!data.profile) return;
+    const now = await store.strict.getProfile();
+    if ((data.days || []).some((d) => d.date === todayKey(now, new Date()) && d.targets)) return;
+    await restampToday(store, now);
+  }
 
   function importSection() {
     if (!pending) {
@@ -426,6 +434,7 @@ export function openPanel(ctx) {
               if (pending.data.profile) await freezeDays(store, await store.strict.getProfile());
               await store.strict.importAll(pending.data);
               verdict = withLeft(await verifyRestore(pending.data), left);
+              await followToday(pending.data);
               pending = null;
               profile = await store.strict.getProfile();
               profileUnread = false;
@@ -515,6 +524,7 @@ export function openPanel(ctx) {
                 if (uploadPending.dump.profile) await freezeDays(store, await store.strict.getProfile());
                 await store.strict.importAll(uploadPending.dump);
                 verdict = withLeft(await verifyRestore(uploadPending.dump), left);
+              await followToday(uploadPending.dump);
                 uploadPending = null;
                 profile = await store.strict.getProfile();
                 profileUnread = false;

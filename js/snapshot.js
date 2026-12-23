@@ -31,6 +31,13 @@ export async function freezeDays(store, profile) {
   return days.length;
 }
 
+// 目標換了，今天的快照跟著換。
+export async function restampToday(store, profile, now = new Date()) {
+  const today = todayKey(profile, now);
+  const day = await store.strict.getDay(today);
+  if (day.targets) await store.strict.setDay(today, { ...day, targets: snapOf(profile) });
+}
+
 // 改目標的唯一入口。順序不能反：先釘住過去，再存新目標，最後更新當天。
 // 中途失敗會拋出來，已經釘住的那幾天是對的，再存一次就好。
 export async function saveProfile(store, patch, now = new Date()) {
@@ -39,10 +46,6 @@ export async function saveProfile(store, patch, now = new Date()) {
   const changed = JSON.stringify(snapOf(before)) !== JSON.stringify(snapOf(next));
   if (changed) await freezeDays(store, before);
   const saved = await store.strict.setProfile(patch);
-  if (changed) {
-    const today = todayKey(next, now);
-    const day = await store.strict.getDay(today);
-    if (day.targets) await store.strict.setDay(today, { ...day, targets: snapOf(next) });
-  }
+  if (changed) await restampToday(store, next, now);
   return saved;
 }

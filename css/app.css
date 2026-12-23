@@ -820,12 +820,17 @@ table.data.ref tr.is-me td:last-child { border-radius: 0 10px 10px 0; }
 table.data.ref td.is-me { border-radius: 10px; }
 .me-tag {
   display: inline-block; margin-left: 4px; border-radius: var(--r-pill); background: var(--accent-deep);
-  color: #fff; font-size: var(--fs-tiny); font-weight: 700; padding: 1px 6px;
+  color: var(--card); font-size: var(--fs-tiny); font-weight: 700; padding: 1px 6px;
 }
 .ref-mine { margin-top: 14px; border-radius: var(--r-btn); background: var(--card-sunk); padding: 10px 14px; font-size: var(--fs-base); line-height: 1.7; }
 .ref-mine b { color: var(--accent-ink); white-space: nowrap; }
 .ref-note { font-size: var(--fs-tiny); color: var(--ink-62); line-height: 1.7; margin: 10px 0 0; }
 table.data.ref.is-grid th, table.data.ref.is-grid td { padding-left: 5px; padding-right: 5px; }
+/* 窄手機：表格折行，不要橫向捲動 */
+@media (max-width: 400px) {
+  table.data.ref th, table.data.ref td { padding-left: 4px; padding-right: 4px; white-space: normal; }
+  table.data.ref.is-grid th, table.data.ref.is-grid td { padding-left: 2px; padding-right: 2px; font-size: var(--fs-tiny); }
+}
 
 /* ---- 問卷與設定共用的選項 ---- */
 .wiz-root { position: fixed; inset: 0; z-index: 70; overflow-y: auto; background: var(--paper); }

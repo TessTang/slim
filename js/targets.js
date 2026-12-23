@@ -136,7 +136,8 @@ export function recommend(profile, body, today) {
 
   const bmr = bmrOf(p, b, today);
   const tdee = to10(bmr.kcal * ACTIVITY[p.activity].factor);
-  const floor = Math.min(up10(Math.max(bmr.kcal, HPA.kcalMin)), tdee);
+  // 800 是手動輸入也不能低於的數字，建議值不可以比它低（很高齡又很瘦小的人會算到 800 以下）。
+  const floor = Math.max(800, Math.min(up10(Math.max(bmr.kcal, HPA.kcalMin)), tdee));
   const noAuto = has(p, 'pregnant') || has(p, 'lactating');
   const block = cutBlock(p, b, age);
   const notes = [];
@@ -157,7 +158,7 @@ export function recommend(profile, body, today) {
     paces[id] = { kcal, deficit: tdee - kcal };
   }
 
-  let kcal = tdee;
+  let kcal = Math.max(800, tdee);
   let plan = null;
   if (goal === 'cut') {
     const toKg = p.goalDate ? goalWeightOf(p, b) : null;   // goal 還是 cut 才會走到，所以 4.7 的限制已經擋過
@@ -296,7 +297,7 @@ export function checkTargets(next, ctx = {}) {
     const hi = Math.ceil(w * PROTEIN_PER_KG.max);
     if (n.proteinTargetG < lo || n.proteinTargetG > hi) no('proteinTargetG', `蛋白質要在每公斤 0.8 到 2.2 g 之間，換算你的體重是 ${lo}–${hi} g`);
   }
-  if (protPct > HPA.proteinHi && protPct <= 35 + 1e-9) warns.push('蛋白質佔熱量的比例高於國健署建議的 10–20%。');
+  if (protPct > HPA.proteinHi && protPct <= 35 + 1e-9 && !mine('proteinTargetG')) warns.push('蛋白質佔熱量的比例高於國健署建議的 10–20%。');
   if (isNum(n.waterTargetMl) && (n.waterTargetMl < 500 || n.waterTargetMl > 5000)) no('waterTargetMl', '飲水目標要在 500 到 5000 ml 之間');
 
   if (isNum(n.carbPctLo) && isNum(n.carbPctHi)) {
@@ -346,14 +347,40 @@ export function basisOf(profile, body, today) {
     elder: age === null ? null : age >= 70,
     conditions: (Array.isArray(profile && profile.conditions) ? profile.conditions : []).slice().sort().join(','),
     bmrKcal: pos(b.bmrKcal) ? b.bmrKcal : null,
+    block: !!cutBlock(profile, b, age),
   };
+}
+
+// 目前的狀況不適合照用的目標，回名稱清單。例如懷孕了但熱量還停在減脂的數字、限水了但飲水目標還在。
+export function unsafeTargets(profile, body, today) {
+  const p = profile || {};
+  const rec = recommend(p, body, today);
+  if (!rec.ok) return [];
+  const out = [];
+  const gone = (key) => isNum(p[key]) && rec.targets[key] === null;
+  // 每天差不到 100 大卡看不出是在減脂，體重小幅變動不用一直提醒。
+  if (gone('kcalTargetBase') || (cutBlock(p, body, rec.age) && isNum(p.kcalTargetBase) && p.kcalTargetBase < rec.tdee - 100)) out.push('熱量上限');
+  if (gone('proteinTargetG')) out.push('蛋白目標');
+  if (gone('waterTargetMl')) out.push('飲水目標');
+  return out;
+}
+
+// 存目標之後，健康狀況改了，或變成不提供減脂的情形（例如 BMI 掉到 18.5 以下）。
+export function safetyReason(profile, body, today) {
+  const was = profile && profile.targetsBasis;
+  if (!was) return null;
+  const now = basisOf(profile, body, today);
+  if (was.conditions !== now.conditions) return '你的健康狀況改了，建議重新看一次目標。';
+  if (profile.goal === 'cut' && now.block && !was.block) return `${cutBlock(profile, body, null)}建議重新看一次目標。`;
+  return null;
 }
 
 export function recheckReason(profile, body, today) {
   const was = profile && profile.targetsBasis;
   if (!was) return null;
   const now = basisOf(profile, body, today);
-  if (was.conditions !== now.conditions) return '你的健康狀況改了，建議重新看一次目標。';
+  const safety = safetyReason(profile, body, today);
+  if (safety) return safety;
   if (was.elder === false && now.elder) return '滿 70 歲之後蛋白質的建議會高一點，建議重新看一次目標。';
   if (now.bmrKcal && was.bmrKcal !== now.bmrKcal) {
     return `新報告的基礎代謝${was.bmrKcal ? `由 ${was.bmrKcal} 變` : '是'} ${now.bmrKcal} kcal，要不要更新熱量目標？`;
