@@ -17,7 +17,7 @@ import { TK, SANS, MONO, COND } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
 
 const WATER_STEPS = [100, 250, 500];
-const CARDIO_DEFAULT = 200;
+const WATER_MAX = 20000;
 
 const LIMIT_ID = { kcal: 'kcal-ceiling', protein: 'protein-target', carb: 'carb-band', fat: 'fat-band' };
 
@@ -58,8 +58,24 @@ export default {
       return document.scrollingElement || document.documentElement;
     }
 
+    // 填完數字直接去按別的按鈕時，輸入框會先存檔。這時候重畫會把正在按的按鈕換掉，那一下就沒反應，
+    // 所以手指還按著的時候先不重畫，放開之後再補。
+    let pressing = false;
+    let late = false;
+    const press = () => { pressing = true; };
+    const release = () => {
+      const t = setTimeout(() => { timers.delete(t); pressing = false; if (late) render(); }, 60);
+      timers.add(t);
+    };
+    window.addEventListener('pointerdown', press, true);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+
+    const renderSaved = () => { if (pressing) late = true; else render(); };
+
     function render() {
       if (!alive) return;
+      late = false;
       const box = scroller();
       const keep = box ? box.scrollTop : 0;
       clear(container);
@@ -84,10 +100,10 @@ export default {
         day = await ctx.store.strict.setDay(ctx.date, stampTargets(fresh, ctx.profile));
       } catch (err) {
         notSaved(err);
-        render();
+        renderSaved();
         return false;
       }
-      render();
+      renderSaved();
       return true;
     }
 
@@ -876,9 +892,28 @@ export default {
       const target = Number(profileOn(ctx.profile, day).waterTargetMl) || 0;
       const got = day.waterMl || 0;
       const pct = Math.min(100, target > 0 ? got / target * 100 : 0);
+      // 直接改總量，手指移開就存。清空等於 0。
+      const saveWater = () => {
+        const v = Number(input.value.trim());
+        if (!Number.isFinite(v) || v < 0 || v > WATER_MAX) {
+          toast(`喝水請填 0 到 ${n0(WATER_MAX)} 之間的數字`, 'alert');
+          input.value = String(got);
+          return;
+        }
+        if (Math.round(v) !== got) persist((d) => { d.waterMl = Math.round(v); });
+      };
+      const input = E('input', {
+        type: 'number', inputmode: 'numeric', min: '0', step: '10', value: String(got),
+        dataset: { testid: 'water-input' }, 'aria-label': '今天喝了多少 ml',
+        onchange: saveWater,
+        onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); } },
+        style: sunkInput({ width: '96px', minHeight: '44px', fontFamily: MONO, fontSize: '17px', padding: '9px 10px', textAlign: 'right' }),
+      });
       return E('div', { style: card() },
-        E('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
-          E('span', { dataset: { testid: 'water-readout' }, style: { fontFamily: MONO, fontSize: '16px' } }, target ? `${n0(got)} / ${n0(target)} ml` : `${n0(got)} ml`),
+        E('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
+          E('span', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+            input,
+            E('span', { dataset: { testid: 'water-readout' }, style: { fontFamily: MONO, fontSize: '16px' } }, target ? `/ ${n0(target)} ml` : 'ml')),
           E('span', { style: { fontSize: '13px', color: target && got >= target ? TK.ink70 : TK.ink62 } },
             !target ? noGoalText(ctx.profile) : got >= target ? '已達標' : `還差 ${n0(target - got)} ml`)),
         !target ? null : E('div', { style: { height: '12px', background: TK.cardSunk, marginTop: '10px', borderRadius: '999px', boxShadow: SUNK } },
@@ -889,16 +924,7 @@ export default {
             dataset: { testid: `water-plus-${ml}` },
             onclick: () => persist((d) => { d.waterMl = (d.waterMl || 0) + ml; }),
             style: Object.assign(ghostBtn(), { fontSize: '15px', padding: '11px 0', minHeight: '44px' }),
-          }, `＋${ml}`))),
-        // 按錯可以退回來，最低到 0。
-        E('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
-          ...[['water-minus', '−250', (ml) => Math.max(0, ml - 250)], ['water-zero', '歸零', () => 0]].map(([id, text, next]) => E('button', {
-            type: 'button',
-            dataset: { testid: id },
-            disabled: got <= 0,
-            onclick: () => persist((d) => { d.waterMl = next(d.waterMl || 0); }),
-            style: Object.assign(ghostBtn(), { fontSize: '15px', padding: '11px 0', minHeight: '44px', opacity: got > 0 ? '1' : '0.5' }),
-          }, text))));
+          }, `＋${ml}`))));
     }
 
     // ---------- 生理期 ----------
@@ -947,7 +973,7 @@ export default {
         inputmode: 'numeric',
         min: '0',
         step: '10',
-        placeholder: String(CARDIO_DEFAULT),
+        placeholder: '0',
         value: cardio == null ? '' : String(cardio),
         dataset: { testid: 'cardio-input' },
         'aria-label': '有氧消耗 kcal',
@@ -969,16 +995,7 @@ export default {
             dataset: { testid: 'cardio-save' },
             onclick: saveCardio,
             style: solidBtn({ width: 'auto', padding: '8px 14px', fontSize: '14px' }),
-          }, '存'),
-          E('button', {
-            type: 'button',
-            dataset: { testid: 'cardio-default' },
-            onclick: () => {
-              input.value = String(CARDIO_DEFAULT);
-              saveCardio();
-            },
-            style: ghostBtn({ width: 'auto', padding: '8px 11px', fontSize: '14px' }),
-          }, `填 ${CARDIO_DEFAULT}`)),
+          }, '存')),
         E('div', { style: { fontSize: '12px', color: TK.ink62, marginTop: '8px', lineHeight: '1.6' } }, '填機台顯示的數字'),
         noCeiling ? null : E('div', {
           dataset: { testid: 'ceiling-explain' },
@@ -1007,6 +1024,9 @@ export default {
 
     return function unmount() {
       alive = false;
+      window.removeEventListener('pointerdown', press, true);
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
       timers.forEach((t) => clearTimeout(t));
       timers.clear();
       clear(container);
