@@ -1,5 +1,6 @@
 import { el, clear, fmt, toast } from '../ui.js';
 import { SOURCES } from '../schema.js';
+import { rangeOf, personAge } from '../ranges.js';
 import { TK, SANS, MONO } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
@@ -8,22 +9,11 @@ const E = el;
 
 const r1 = (n) => Math.round(n * 10) / 10;
 
-const SPECS = {
-  weightKg: { min: 51.6, max: 66.9, dir: 'band', unit: 'kg' },
-  bmi: { min: 18.5, max: 24, dir: 'band', unit: '' },
-  bodyFatPct: { min: 21, max: 35, dir: 'ceiling', pct: true },
-  fatMassKg: { min: 11.0, max: 22.2, dir: 'ceiling', unit: 'kg' },
-  muscleKg: { min: 38.5, max: 43.8, dir: 'floor', unit: 'kg' },
-  smmKg: { min: 20.5, max: 25.8, dir: 'floor', unit: 'kg' },
-  visceral: { min: null, max: 10, dir: 'ceiling', unit: '' },
-  ecwRatio: { min: 35, max: 40, dir: 'ceiling', pct: true },
-};
-
 const NEAR_FLOOR = 0.08;
 
-// 體內年齡沒有「理想區間」，它的基準就是實際年齡，所以不走 SPECS 那套帶上下界的判定。
-function metabolicAgeStatus(value, profile) {
-  const actual = profile && Number.isFinite(profile.age) ? profile.age : null;
+// 體內年齡沒有「理想區間」，它的基準就是實際年齡，所以不走 ranges.js 那套帶上下界的判定。
+function metabolicAgeStatus(value, profile, today) {
+  const actual = personAge(profile, today);
   if (value == null || actual == null) return { text: '—', tone: 'mute' };
   const gap = r1(value - actual);
   if (gap > 0) return { text: '比實際大 ' + gap + ' 歲', tone: 'alert' };
@@ -35,6 +25,7 @@ export function statusOf(value, spec) {
   if (value == null || !spec || (spec.min == null && spec.max == null)) {
     return { text: '—', tone: 'mute' };
   }
+  if (spec.whole) value = Math.round(value);
   const unit = spec.pct ? '點' : spec.unit;
   const tail = unit ? ' ' + unit : '';
   if (spec.max != null && value > spec.max) {
@@ -63,23 +54,22 @@ function rangeText(spec) {
 const d1 = (n) => (n == null ? null : Math.round(n * 10) / 10);
 
 const GYM_ROWS = [
-  { label: '體重', unit: 'kg', dec: 1, spec: SPECS.weightKg, get: (m) => m.weightKg },
-  { label: 'BMI', unit: '', dec: 1, spec: SPECS.bmi, get: (m, p) => (m.weightKg == null || !p.heightCm ? null : d1(m.weightKg / Math.pow(p.heightCm / 100, 2))) },
-  { label: '體脂率', unit: '%', dec: 1, spec: SPECS.bodyFatPct, get: (m) => m.bodyFatPct },
-  { label: '體脂肪量', unit: 'kg', dec: 1, spec: SPECS.fatMassKg, get: (m) => (m.weightKg == null || m.bodyFatPct == null ? null : d1(m.weightKg * m.bodyFatPct / 100)) },
-  { label: '肌肉量', unit: 'kg', dec: 1, spec: SPECS.muscleKg, get: (m) => m.muscleKg },
-  { label: '骨骼肌 SMM', unit: 'kg', dec: 1, spec: SPECS.smmKg, get: (m) => m.smmKg },
-  { label: '除脂體重', unit: 'kg', dec: 1, spec: null, get: (m) => m.ffmKg },
-  { label: '基礎代謝率', unit: 'kcal', dec: 0, spec: null, get: (m) => m.bmrKcal },
-  { label: '內臟脂肪指數', unit: '', spec: SPECS.visceral, get: (m) => m.visceral },
-  { label: '細胞外液比例', unit: '%', dec: 1, spec: SPECS.ecwRatio, get: (m) => m.ecwRatio },
+  { label: '體重', unit: 'kg', dec: 1, range: 'weightKg', get: (m) => m.weightKg },
+  { label: 'BMI', unit: '', dec: 1, range: 'bmi', get: (m, p) => (m.weightKg == null || !p.heightCm ? null : d1(m.weightKg / Math.pow(p.heightCm / 100, 2))) },
+  { label: '體脂率', unit: '%', dec: 1, range: 'bodyFatPct', get: (m) => m.bodyFatPct },
+  { label: '體脂肪量', unit: 'kg', dec: 1, range: 'fatMassKg', get: (m) => (m.weightKg == null || m.bodyFatPct == null ? null : d1(m.weightKg * m.bodyFatPct / 100)) },
+  { label: '肌肉量', unit: 'kg', dec: 1, range: 'muscleKg', get: (m) => m.muscleKg },
+  { label: '骨骼肌 SMM', unit: 'kg', dec: 1, range: 'smmKg', get: (m) => m.smmKg },
+  { label: '除脂體重', unit: 'kg', dec: 1, get: (m) => m.ffmKg },
+  { label: '基礎代謝率', unit: 'kcal', dec: 0, get: (m) => m.bmrKcal },
+  { label: '內臟脂肪指數', unit: '', range: 'visceral', get: (m) => m.visceral },
+  { label: '細胞外液比例', unit: '%', dec: 1, range: 'ecwRatio', get: (m) => m.ecwRatio },
   {
     label: '體內年齡',
     unit: '歲',
     dec: 0,
-    spec: null,
     get: (m) => m.metabolicAge,
-    ideal: (p) => (Number.isFinite(p.age) ? String(p.age) : '—'),
+    ideal: (p, today) => { const a = personAge(p, today); return a === null ? '—' : String(a); },
     status: metabolicAgeStatus,
   },
 ];
@@ -296,8 +286,9 @@ export default {
         E('div', { style: { fontSize: '15px', fontWeight: '700', color: TK.alertInk } }, '肌肉量下降 ' + drop.delta + ' kg'),
         E('div', { style: { fontSize: '14px', lineHeight: '1.75', color: TK.ink, marginTop: '4px' } },
           where + '：' + drop.from.date + ' ' + kg(drop.from.muscleKg) + ' → ' + drop.to.date + ' ' + kg(drop.to.muscleKg) +
-          '。不管體重掉得多漂亮，先把熱量拉回去、蛋白吃滿'
-          + (ctx.profile.proteinTargetG ? ' ' + ctx.profile.proteinTargetG + ' g' : '') + '。要減的是脂肪，肌肉一公斤都不能掉。'));
+          (ctx.profile.goal === 'cut' ? '。不管體重掉得多漂亮，先把熱量拉回去、蛋白吃滿' : '。先看看熱量和重量訓練夠不夠，蛋白吃滿')
+          + (ctx.profile.proteinTargetG ? ' ' + ctx.profile.proteinTargetG + ' g' : '')
+          + (ctx.profile.goal === 'cut' ? '。要減的是脂肪，肌肉一公斤都不能掉。' : '。')));
     }
 
     function metricTable(rows, metric) {
@@ -308,12 +299,12 @@ export default {
           E('tbody', {},
             ...rows.map((row) => {
               const v = metric ? row.get(metric, ctx.profile) : null;
-              const st = row.status ? row.status(v, ctx.profile)
-                : row.spec ? statusOf(v, row.spec) : { text: '—', tone: 'mute' };
+              const spec = row.range ? rangeOf(row.range, ctx.profile, metric, ctx.date) : null;
+              const st = row.status ? row.status(v, ctx.profile, ctx.date) : statusOf(v, spec);
               return E('tr', { dataset: { metricRow: row.label } },
                 td(row.label),
                 td(valueCell(v, row.unit, row.dec), 'right', { fontFamily: MONO }),
-                td(row.ideal ? row.ideal(ctx.profile) : rangeText(row.spec), 'right', { fontFamily: MONO, color: TK.ink62, fontSize: '13px' }),
+                td(row.ideal ? row.ideal(ctx.profile, ctx.date) : rangeText(spec), 'right', { fontFamily: MONO, color: TK.ink62, fontSize: '13px' }),
                 td(statusPill(st), 'right', {}, { dataset: { status: row.label } }));
             }))));
     }
@@ -473,16 +464,27 @@ export default {
       ];
     }
 
+    // 一句話總結。沒有範圍可以比的項目就不提；全部都沒有就只說怎麼補。
     function verdictText(metric) {
-      const bf = statusOf(metric.bodyFatPct, SPECS.bodyFatPct);
-      const mu = statusOf(metric.muscleKg, SPECS.muscleKg);
-      const w = statusOf(metric.weightKg, SPECS.weightKg);
-      const hidden = bf.tone === 'alert' && w.tone === 'ok';
-      const fat = metric.weightKg != null && metric.bodyFatPct != null
-        ? r1(metric.weightKg * metric.bodyFatPct / 100 - SPECS.fatMassKg.max) : null;
-      return (hidden ? '體重' + w.text + '、體脂' + bf.text + '、肌肉' + mu.text + '：這是隱性肥胖型的形狀。' : '體重' + w.text + '、體脂' + bf.text + '、肌肉' + mu.text + '。')
-        + (fat != null && fat > 0 ? '要掉的是那 ' + fat + ' kg 脂肪，' : '要掉的是脂肪，')
-        + (metric.muscleKg != null ? metric.muscleKg + ' kg 肌肉一公斤都不能動。' : '肌肉一公斤都不能動。');
+      const spec = (key) => rangeOf(key, ctx.profile, metric, ctx.date);
+      const at = (key) => statusOf(metric[key], spec(key));
+      const bf = at('bodyFatPct');
+      const w = at('weightKg');
+      const parts = [['體重', w], ['體脂', bf], ['肌肉', at('muscleKg')]]
+        .filter(([, st]) => st.tone !== 'mute').map(([name, st]) => name + st.text);
+      const out = [];
+      if (parts.length) {
+        const hidden = bf.tone === 'alert' && /超標/.test(bf.text) && w.tone === 'ok';
+        out.push(parts.join('、') + (hidden ? '：這是隱性肥胖型的形狀。' : '。'));
+      } else out.push('還沒有可以比對的範圍。填了身高、性別與出生年月，體重和體脂就會有參考範圍。');
+      const cap = spec('fatMassKg');
+      const fat = cap && cap.max != null && metric.weightKg != null && metric.bodyFatPct != null
+        ? r1(metric.weightKg * metric.bodyFatPct / 100 - cap.max) : null;
+      if (ctx.profile.goal === 'cut') {
+        out.push(fat != null && fat > 0 ? '要掉的是那 ' + fat + ' kg 脂肪，' : '要掉的是脂肪，');
+        out.push((metric.muscleKg != null ? metric.muscleKg + ' kg ' : '') + '肌肉一公斤都不能動。');
+      }
+      return out.join('');
     }
 
     function note(text) {
@@ -506,7 +508,7 @@ export default {
       return E('div', {},
         note('這台只看趨勢，不看絕對值。它和 ' + SOURCES.gym + ' 有系統性偏差，所以兩台分開存、圖上也是兩條獨立的線，數字不能互相比較，也不能拿來對第一階段目標。'),
         metric
-          ? metricTable(HOME_ROWS.map((r) => Object.assign({}, r, { spec: null })), metric)
+          ? metricTable(HOME_ROWS, metric)
           : note('還沒有任何一筆。'),
         girthBlock(metric));
     }

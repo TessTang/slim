@@ -8,7 +8,8 @@
 
 import { TK, SANS } from './tokens.js';
 import { MEALS } from './schema.js';
-import { weekdayLabel, macroTargets, bandSide } from './nutrition.js';
+import { weekdayLabel, macroTargets } from './nutrition.js';
+import { displayOf, tracksOf, sideOf } from './tracks.js';
 
 // 這幾個常數與下面的繪圖原語都 export 出去：期間分析報告圖（js/period-image.js）
 // 是另一張圖、另一套版面，但它必須跟這張用同一支筆——同樣的圓角、同樣的截字規則、
@@ -174,6 +175,7 @@ export function reportTextOf(data) {
     '0123456789 /,.:％%＋+-－', data.date, weekdayLabel(data.date),
     '今日紀錄 熱量 蛋白 碳水 還可以吃 已超出上限 還差 才吃滿 基礎 有氧 合計 尚未記錄',
     '距區間還差 超出區間 在正常區間內 區間 熱量',
+    '脂肪 鈉 纖維 糖 沒有設目標 請依醫囑 有樣沒有資料 已吃滿 半額',
     '今日吃了什麼 食物 份量 今日照片 其他 飲水 重訓 有氧 體重 尚無紀錄 有 無 份 kcal g ml 公斤',
   ];
   for (const m of MEALS) parts.push(m.label);
@@ -200,12 +202,17 @@ export async function ensureReportFont(data) {
 }
 
 export function renderDailyReport(data) {
-  const { date, profile, day, totals, ceiling, photos } = data;
+  const { date, profile, day, totals, photos } = data;
   const rows = foodRows(day);
   const sideRows = sideRowsOf(data);
   const macro = macroTargets(profile, day);
+  const tracks = tracksOf(profile, day, totals);
+  const shown = displayOf(profile).charts;
+  const triRows = [];
+  for (let i = 0; i < shown.length; i += 3) triRows.push(shown.slice(i, i + 3));
+  const triH = triRows.length * (H_TRI + 18);
 
-  const leftH = H_TRI + 18 + foodHeight(rows);
+  const leftH = triH + foodHeight(rows);
   const photoH = photoHeight(photos);
   const rightH = (photoH ? photoH + 18 : 0) + sideHeight(sideRows);
   const bodyH = Math.max(leftH, rightH);
@@ -223,8 +230,8 @@ export function renderDailyReport(data) {
   drawHead(ctx, date);
 
   const bodyY = PAD + H_HEAD;
-  drawTri(ctx, X_L, bodyY, { profile, totals, ceiling, macro });
-  drawFood(ctx, X_L, bodyY + H_TRI + 18, rows, totals);
+  triRows.forEach((keys, i) => drawTri(ctx, X_L, bodyY + i * (H_TRI + 18), keys, { tracks, totals, macro }));
+  drawFood(ctx, X_L, bodyY + triH, rows, totals);
 
   let ry = bodyY;
   if (photoH) {
@@ -239,7 +246,7 @@ export function renderDailyReport(data) {
 function sideRowsOf({ profile, day, weightText }) {
   const target = n0(profile.waterTargetMl) || 0;
   return [
-    ['飲水', `${thou(day.waterMl)}${target ? ` / ${thou(target)}` : ''} ml`],
+    ...(displayOf(profile).water ? [['飲水', `${thou(day.waterMl)}${target ? ` / ${thou(target)}` : ''} ml`]] : []),
     ['重訓', day.didResistance ? '有' : '無'],
     ['有氧', Number.isFinite(day.cardioKcal) && day.cardioKcal > 0 ? `${thou(day.cardioKcal)} kcal` : '無'],
     ['體重', weightText || '尚無紀錄'],
@@ -265,12 +272,13 @@ function drawHead(ctx, date) {
 /* ── 熱量／蛋白／碳水三讀數 ──
    版面寬度依軌數（cols.length）均分，日後加第四軌（脂肪）只要在 cols
    陣列多塞一個名字，不用再動這個函式的版面算式。 */
-function drawTri(ctx, x, y, { profile, totals, ceiling, macro }) {
+function drawTri(ctx, x, y, keys, { tracks, totals, macro }) {
   card(ctx, x, y, COL_L, H_TRI);
   const inner = COL_L - 52;
   const gap = 20;
-  const cols = ['kcal', 'protein', 'carb'];
-  const colW = (inner - gap * (cols.length - 1)) / cols.length;
+  // 不滿三項時欄寬照三欄算，最後一排的字才不會比上一排寬。
+  const cols = keys;
+  const colW = (inner - gap * 2) / 3;
   const left = x + 26;
   const xs = cols.map((_, i) => left + i * (colW + gap));
 
@@ -288,64 +296,64 @@ function drawTri(ctx, x, y, { profile, totals, ceiling, macro }) {
   }
   ctx.restore();
 
-  const kcalLeft = ceiling.ceiling - totals.kcal;
-  const protTarget = n0(profile.proteinTargetG);
-  const protGap = protTarget - totals.protein;
+  keys.forEach((key, i) => drawTrack(ctx, xs[i], y, colW, trackLook(tracks[key], totals, macro)));
+}
 
-  const carb = macro.carb;
-  const carbVal = Number(totals.carb) || 0;
-  const side = bandSide(carbVal, carb.lo, carb.hi);
-  // 條的刻度上限：永遠比 hi 與目前值都寬一截，區間邊界才不會被擠到條的最右端。
-  const carbMax = Math.max(carb.hi * 1.35, carbVal * 1.1, carb.lo * 1.35, 1);
-  let carbNote;
-  if (side === 'under') carbNote = `距區間還差 ${n1(carb.lo - carbVal)} g`;
-  else if (side === 'over') carbNote = `超出區間 ${n1(carbVal - carb.hi)} g`;
-  else carbNote = '在正常區間內';
+const SPACED = { kcal: '熱 量', protein: '蛋 白', carb: '碳 水', fat: '脂 肪', sodium: '鈉', fiber: '纖 維', sugar: '糖' };
 
-  const SZ = { bigSize: 48, denSize: 15, extraSize: 12, noteSize: 15 };
+// 一項營養素在圖上長什麼樣。沒有目標的只寫吃了多少，不畫條、不寫 0。
+function trackLook(t, totals, macro) {
+  const v = Number(t.value) || 0;
+  const side = sideOf(t);
+  const look = {
+    bigSize: 48, denSize: 15, extraSize: 12, noteSize: 15,
+    label: SPACED[t.key], big: t.value === null ? '—' : thou(v),
+    bigColor: t.key === 'kcal' ? TK.accentInk : TK.ink,
+    den: t.unit, extra: t.missing ? `有 ${t.missing} 樣沒有資料` : '', note: '', noteColor: TK.ink62, ratio: 0, fill: TK.accent2,
+  };
+  if (t.kind === 'plain') return { ...look, note: t.why, noBar: true };
 
-  drawTrack(ctx, xs[0], y, colW, {
-    ...SZ,
-    label: '熱 量',
-    big: thou(totals.kcal),
-    bigColor: TK.accentInk,
-    den: `/ ${thou(ceiling.ceiling)} kcal`,
+  if (t.kind === 'band') {
+    // 條的刻度上限：永遠比 hi 與目前值都寬一截，區間邊界才不會被擠到條的最右端。
+    const max = Math.max(t.hi * 1.35, v * 1.1, t.lo * 1.35, 1);
+    return {
+      ...look,
+      bigColor: side === 'in' ? TK.ink : TK.alertInk,
+      den: `${n0(t.lo)}–${n0(t.hi)} g 區間`,
+      extra: t.key === 'carb' ? `${n0(macro.carb.pctLo)}–${n0(macro.carb.pctHi)}% 熱量` : '',
+      note: side === 'under' ? `距區間還差 ${n1(t.lo - v)} g`
+        : side === 'over' ? `超出區間 ${n1(v - t.hi)} g` : '在正常區間內',
+      noteColor: side === 'in' ? TK.accentInk : TK.alertInk,
+      ratio: v / max,
+      fill: side === 'in' ? TK.accent2 : TK.alert,
+      // 區間：條上用淡色色塊標出 lo~hi，並在兩端畫短刻度線——跟「單一上限」的
+      // 熱量／蛋白兩軌刻意畫得不一樣，不然看起來會像碳水也有一個目標值。
+      band: { lo: t.lo, hi: t.hi, max },
+    };
+  }
+
+  const left = t.target - v;
+  if (t.kind === 'floor') {
+    return {
+      ...look,
+      bigColor: left > 0 ? TK.alertInk : TK.ink,
+      den: `/ ${n0(t.target)} ${t.unit}`,
+      note: left > 0 ? `還差 ${n1(left)} ${t.unit} 才吃滿` : '已吃滿',
+      noteColor: left > 0 ? TK.alertInk : TK.accentInk,
+      ratio: v / t.target,
+    };
+  }
+  return {
+    ...look,
+    den: `/ ${thou(t.target)} ${t.unit}`,
     // 有氧只回補一半（2026-12-22）。這裡要寫加回去的那個數，寫原始的有氧數字會
     // 讓「基礎 ＋ 有氧」加起來不等於上限——圖片是拿出去給人看的，算式錯特別明顯。
-    extra: ceiling.cardio ? `基礎 ${thou(ceiling.base)} ＋ 有氧半額 ${thou(ceiling.refund)}` : '',
-    note: kcalLeft >= 0 ? `還可以吃 ${thou(kcalLeft)} kcal` : `已超出上限 ${thou(-kcalLeft)} kcal`,
-    noteColor: kcalLeft >= 0 ? TK.accentInk : TK.alertInk,
-    ratio: ceiling.ceiling > 0 ? totals.kcal / ceiling.ceiling : 0,
+    extra: t.ceil && t.ceil.cardio ? `基礎 ${thou(t.ceil.base)} ＋ 有氧半額 ${thou(t.ceil.refund)}` : look.extra,
+    note: left >= 0 ? `還可以吃 ${thou(left)} ${t.unit}` : `已超出上限 ${thou(-left)} ${t.unit}`,
+    noteColor: left >= 0 ? TK.accentInk : TK.alertInk,
+    ratio: v / t.target,
     fill: TK.accent,
-  });
-
-  drawTrack(ctx, xs[1], y, colW, {
-    ...SZ,
-    label: '蛋 白',
-    big: String(n0(totals.protein)),
-    bigColor: protGap > 0 ? TK.alertInk : TK.ink,
-    den: `/ ${protTarget} g`,
-    note: protGap > 0 ? `還差 ${n1(protGap)} g 才吃滿` : '已吃滿',
-    noteColor: protGap > 0 ? TK.alertInk : TK.accentInk,
-    ratio: protTarget > 0 ? totals.protein / protTarget : 0,
-    fill: TK.accent2,
-  });
-
-  drawTrack(ctx, xs[2], y, colW, {
-    ...SZ,
-    label: '碳 水',
-    big: String(n0(carbVal)),
-    bigColor: side === 'in' ? TK.ink : TK.alertInk,
-    den: `${n0(carb.lo)}–${n0(carb.hi)} g 區間`,
-    extra: `${n0(carb.pctLo)}–${n0(carb.pctHi)}% 熱量`,
-    note: carbNote,
-    noteColor: side === 'in' ? TK.accentInk : TK.alertInk,
-    ratio: carbMax > 0 ? carbVal / carbMax : 0,
-    fill: side === 'in' ? TK.accent2 : TK.alert,
-    // 區間：條上用淡色色塊標出 lo~hi，並在兩端畫短刻度線——跟「單一上限」的
-    // 熱量／蛋白兩軌刻意畫得不一樣，不然看起來會像碳水也有一個目標值。
-    band: { lo: carb.lo, hi: carb.hi, max: carbMax },
-  });
+  };
 }
 
 function drawTrack(ctx, x, y, w, o) {
@@ -361,6 +369,7 @@ function drawTrack(ctx, x, y, w, o) {
   }
   text(ctx, clip(ctx, o.note, F(700, noteSize), w), x, y + 202, { font: F(700, noteSize), color: o.noteColor });
 
+  if (o.noBar) return;
   const barH = 18;
   const barY = y + 216;
   ctx.fillStyle = TK.cardSunk;

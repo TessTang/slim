@@ -1,6 +1,7 @@
 import { el, clear } from '../ui.js';
 import { SOURCES } from '../schema.js';
-import { addDays, dateRange, dayTotals, kcalCeiling, macroTargets, bandSide, movingAverage, measuredTdee } from '../nutrition.js';
+import { addDays, dateRange, dayTotals, macroTargets, bandSide, movingAverage, measuredTdee } from '../nutrition.js';
+import { TRACKS, displayOf, trackOf, n0 } from '../tracks.js';
 import { TK, SANS } from '../tokens.js';
 import { card, sunkInput, pill } from '../skin.js';
 import { viewPref, setViewPref } from '../view-prefs.js';
@@ -406,10 +407,8 @@ const METRICS = [
   { id: 'weight', label: '體重' },
   { id: 'bodyFat', label: '體脂率' },
   { id: 'girth', label: '圍度' },
-  { id: 'kcal', label: '每日熱量' },
-  { id: 'protein', label: '每日蛋白' },
-  { id: 'carb', label: '每日碳水' },
 ];
+const DAY_METRICS = Object.keys(TRACKS).map((id) => ({ id, label: `每日${TRACKS[id].label}` }));
 
 const GIRTHS = [
   { key: 'waistCm', label: '腰圍' },
@@ -436,7 +435,8 @@ export default {
     // 不先寫進偏好的話會有幽靈：app.params 不會被 setDate 清掉，所以切日期時指標會跳回
     // 「當初帶進來的那個」，而不是她後來手動選的那個。
     const wanted = ctx.params && ctx.params.metric;
-    if (wanted && METRICS.some((m) => m.id === wanted)) setViewPref('trend.metric', wanted);
+    const shown = METRICS.concat(DAY_METRICS.filter((m) => displayOf(ctx.profile).charts.includes(m.id)));
+    if (wanted && shown.some((m) => m.id === wanted)) setViewPref('trend.metric', wanted);
 
     const state = {
       // 「自訂」刻意不記：它的起訖日屬於某一次的查看，記了範圍名稱卻記不住起訖，
@@ -444,7 +444,7 @@ export default {
       range: viewPref('trend.range', '30', ['7', '14', '30', '90']),
       from: addDays(ctx.date, -29),
       to: ctx.date,
-      metric: viewPref('trend.metric', 'weight', METRICS.map((m) => m.id)),
+      metric: viewPref('trend.metric', 'weight', shown.map((m) => m.id)),
       girth: viewPref('trend.girth', 'waistCm', GIRTHS.map((g) => g.key)),
       days: [],
       metrics: [],
@@ -518,53 +518,36 @@ export default {
       return box;
     }
 
-    function dayChart(kind) {
+    function dayChart(key) {
       const dates = dateRange(state.from, state.to);
       const byDate = {};
       state.days.forEach((d) => { byDate[d.date] = d; });
-      const values = [];
-      const limits = [];
-      const bandLo = [];
-      const bandHi = [];
-      dates.forEach((d) => {
+      const unset = trackOf(key, ctx.profile, null, null);   // 沒有紀錄的那天，用基本目標
+      const list = dates.map((d) => {
         const day = byDate[d];
-        if (!day) {
-          values.push(null);
-          limits.push(kind === 'protein' ? ctx.profile.proteinTargetG : null);
-          bandLo.push(null);
-          bandHi.push(null);
-          return;
-        }
-        const t = dayTotals(day);
-        if (kind === 'kcal') {
-          values.push(t.kcal);
-          limits.push(kcalCeiling(ctx.profile, day).ceiling);
-          bandLo.push(null);
-          bandHi.push(null);
-        } else if (kind === 'carb') {
-          values.push(t.carb);
-          limits.push(null);
-          // 區間逐日不同：跟著當天的有氧回補量浮動，所以不能只取一次就套用到整段區間。
-          const carb = macroTargets(ctx.profile, day).carb;
-          bandLo.push(carb.lo);
-          bandHi.push(carb.hi);
-        } else {
-          values.push(t.protein);
-          limits.push(ctx.profile.proteinTargetG);
-          bandLo.push(null);
-          bandHi.push(null);
-        }
+        if (!day) return null;
+        const totals = dayTotals(day);
+        // 目標逐日不同（跟著當天的有氧浮動），所以每一天各算一次。
+        return trackOf(key, ctx.profile, day, totals[key]);
       });
+      const values = list.map((t) => (t ? t.value : null));
+      const band = unset.kind === 'band';
+      const { kind, label, unit } = unset;
       const logged = values.filter((v) => v != null && v > 0).length;
-      const titleText = kind === 'kcal' ? '每日熱量 kcal' : kind === 'carb' ? '每日碳水 g' : '每日蛋白 g';
-      const capText = kind === 'kcal'
-        ? '白線是當日上限，已經把有氧消耗的一半加回去，所以每天的高度不一樣。超過上限的那幾天是警示色。'
-        : kind === 'carb'
-          ? '陰影帶是當天的正常區間（當日上限的 35%~45%），同樣跟著有氧回補浮動，所以帶子每天寬窄不一樣。落在帶子外面（偏高或偏低）的那幾天是警示色；今天還沒吃完，只有超出上界才算。'
-          : '白線是每日目標 ' + ctx.profile.proteinTargetG + ' g。減脂期蛋白要吃滿，肌肉才留得住。';
+      const pct = macroTargets(ctx.profile, null).carb;
+      const capText = {
+        kcal: '線是當日上限，已經把有氧消耗的一半加回去，所以每天的高度不一樣。超過上限的那幾天是警示色。',
+        carb: `陰影帶是當天的正常區間（當日上限的 ${n0(pct.pctLo)}%~${n0(pct.pctHi)}%），同樣跟著有氧回補浮動，所以帶子每天寬窄不一樣。落在帶子外面（偏高或偏低）的那幾天是警示色；今天還沒吃完，只有超出上界才算。`,
+        fat: '陰影帶是當天的正常區間，是熱量扣掉蛋白質與碳水之後剩下的。落在帶子外面的那幾天是警示色；今天還沒吃完，只有超出上界才算。',
+        protein: `線是每日目標 ${n0(unset.target)} g。蛋白吃滿，肌肉才留得住。`,
+        sodium: `線是每日上限 ${n0(unset.target)} mg。很多食物沒有填鈉，實際會更高。`,
+        fiber: `線是每日目標 ${n0(unset.target)} g。很多食物沒有填纖維，實際會更高。`,
+      }[key];
       const box = E('div', { style: card() },
-        E('div', { style: { fontSize: '14px', fontWeight: '700', paddingBottom: '2px' } }, titleText),
-        E('div', { style: { fontSize: '13px', color: TK.ink70, lineHeight: '1.7', paddingBottom: '8px' } }, capText));
+        E('div', { style: { fontSize: '14px', fontWeight: '700', paddingBottom: '2px' } }, `每日${label} ${unit}`),
+        E('div', { style: { fontSize: '13px', color: TK.ink70, lineHeight: '1.7', paddingBottom: '8px' } },
+          kind === 'plain'
+            ? `每天吃了多少。${unset.why ? `${unset.why}，所以沒有畫線。` : '這是標示上的總糖，只看數字，不設上限。'}` : capText));
       if (!logged) {
         box.appendChild(E('p', { style: { fontSize: '15px', lineHeight: '1.8', color: TK.ink70, padding: '20px 0' } },
           '這段區間沒有任何飲食紀錄，畫不出柱狀圖。'));
@@ -572,29 +555,32 @@ export default {
       }
       const chart = barChart({
         dates, values,
-        limits: kind === 'carb' ? [] : limits,
-        bandLo: kind === 'carb' ? bandLo : null,
-        bandHi: kind === 'carb' ? bandHi : null,
-        bandLabel: kind === 'carb' ? '正常區間' : null,
+        limits: band ? [] : list.map((t) => {
+          // 熱量上限只畫有紀錄的日子（它逐日不同），固定的目標畫成一條完整的線。
+          if (key === 'kcal') return t ? t.target : null;
+          return unset.target;
+        }),
+        bandLo: band ? list.map((t) => (t ? t.lo : null)) : null,
+        bandHi: band ? list.map((t) => (t ? t.hi : null)) : null,
+        bandLabel: band ? '正常區間' : null,
         todayDate: ctx.date,
-        limitLabel: kind === 'kcal' ? '當日上限' : kind === 'protein' ? '目標 ' + ctx.profile.proteinTargetG : null,
-        unit: kind === 'kcal' ? 'kcal' : 'g',
+        limitLabel: key === 'kcal' ? '當日上限' : `${kind === 'floor' ? '目標' : '上限'} ${n0(unset.target)}`,
+        unit,
       });
       box.appendChild(chart);
-      box.appendChild(legend(kind === 'carb'
+      const eaten = { swatch: SERIES_COLOR.gym, label: `當日${label === '熱量' ? '攝取' : label}`, block: true };
+      box.appendChild(legend(band
         ? [
           { swatch: TK.accentSoft, label: '每日正常區間', block: true },
           { swatch: SERIES_COLOR.gym, label: '落在區間內', block: true },
           { swatch: TK.alert, label: '區間外（偏高或偏低）', block: true },
         ]
-        : [
-          { swatch: SERIES_COLOR.gym, label: kind === 'kcal' ? '當日攝取' : '當日蛋白', block: true },
-          { swatch: TK.alert, label: kind === 'kcal' ? '超過上限的那天' : '超過目標的那天', block: true },
-        ]));
-      box.appendChild(E('p', { style: { fontSize: '13px', color: TK.ink62 } }, '有紀錄 ' + logged + ' 天 · ' +
-        (kind === 'kcal' ? '超過上限 ' + chart.dataset.overDays + ' 天'
-          : kind === 'carb' ? '落在區間外 ' + chart.dataset.overDays + ' 天'
-            : '達標 ' + chart.dataset.overDays + ' 天')));
+        : kind === 'plain' ? [eaten]
+          : [eaten, { swatch: TK.alert, label: kind === 'floor' ? '超過目標的那天' : '超過上限的那天', block: true }]));
+      const count = chart.dataset.overDays;
+      box.appendChild(E('p', { style: { fontSize: '13px', color: TK.ink62 } }, `有紀錄 ${logged} 天` + ({
+        ceiling: ` · 超過上限 ${count} 天`, band: ` · 落在區間外 ${count} 天`, floor: ` · 達標 ${count} 天`,
+      }[kind] || '')));
       return box;
     }
 
@@ -616,7 +602,7 @@ export default {
         }, msg));
         tile.appendChild(E('div', { style: { fontSize: '13px', lineHeight: '1.75', color: TK.ink70, paddingTop: '4px' } },
           '回歸要這段區間內至少 7 天有攝取紀錄、至少 2 筆體重，目前是 ' + logged + ' 天與 ' + weighed +
-          ' 筆。在那之前上限先用公式值 ' + ctx.profile.tdeeFormula + ' kcal，這裡不會編一個數字給你。'));
+          ' 筆。' + (ctx.profile.tdeeFormula ? '在那之前先參考公式值 ' + ctx.profile.tdeeFormula + ' kcal，' : '') + '這裡不會編一個數字給你。'));
         return tile;
       }
       tile.appendChild(E('div', {
@@ -625,8 +611,8 @@ export default {
       }, Math.round(res.tdee) + ' kcal'));
       tile.appendChild(E('div', { style: { fontSize: '13px', lineHeight: '1.75', color: TK.ink70, paddingTop: '4px' } },
         '兩次量測相隔 ' + res.daysUsed + ' 天 · 平均攝取 ' + Math.round(res.avgIntake) + ' kcal · 體重變化 ' +
-        (res.weightDeltaKg > 0 ? '+' : '') + Math.round(res.weightDeltaKg * 100) / 100 + ' kg。公式估值是 ' +
-        ctx.profile.tdeeFormula + ' kcal。漏記食物、單日水分變化都會讓實測值偏掉：照這次相隔的天數，單日差 1 kg 就約差 '
+        (res.weightDeltaKg > 0 ? '+' : '') + Math.round(res.weightDeltaKg * 100) / 100 + ' kg。' +
+        (ctx.profile.tdeeFormula ? '公式估值是 ' + ctx.profile.tdeeFormula + ' kcal。' : '') + '漏記食物、單日水分變化都會讓實測值偏掉：照這次相隔的天數，單日差 1 kg 就約差 '
         + Math.round(7700 / res.daysUsed) + ' kcal。'));
       return tile;
     }
@@ -646,7 +632,7 @@ export default {
 
     function metricBar() {
       return E('div', { style: card({ display: 'flex', flexWrap: 'wrap', gap: '8px', padding: '10px' }) },
-        ...METRICS.map((m) => {
+        ...shown.map((m) => {
           const selected = state.metric === m.id;
           return E('button', {
             type: 'button', 'aria-pressed': String(selected),
@@ -691,7 +677,7 @@ export default {
     function chartArea() {
       if (state.metric === 'weight') {
         return weightLike((m) => m.weightKg, 'kg', 1, '體重 kg',
-          '她細胞外液比例偏高，單日體重波動比一般人大。實線是 7 日移動平均，淡點是每次量到的原始值；要看的是線不是點。');
+          '體重每天會因為水分上下跳。實線是 7 日移動平均，淡點是每次量到的原始值；要看的是線不是點。');
       }
       if (state.metric === 'bodyFat') {
         return weightLike((m) => m.bodyFatPct, '%', 1, '體脂率 %',
@@ -702,8 +688,7 @@ export default {
         return E('div', {}, girthBar(), weightLike((m) => m[state.girth], 'cm', 1, gg.label + ' cm',
           '體重不動但圍度在減，就是體組成在改善，那是成功。實線是 7 日移動平均，淡點是原始值。'));
       }
-      // weight/bodyFat/girth 已經在上面各自 return 過了，到這裡只剩 kcal/protein/carb 三種
-      // 柱狀圖指標，state.metric 本身就是 dayChart 要的 kind，直接傳下去。
+      // 到這裡只剩每日營養素的柱狀圖，state.metric 就是那一項的代號。
       return dayChart(state.metric);
     }
 

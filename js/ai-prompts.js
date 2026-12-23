@@ -1,7 +1,8 @@
 // AI 剪貼簿橋接：提示詞產生與 AI 回覆解析／驗證。
 // 純邏輯，不碰 DOM、不碰 store。照片永遠不進這裡，只走剪貼簿。
 import { MEALS, foodIdentityKey } from './schema.js';
-import { foodFromPortion, kcalCeiling, macroTargets, bandSide } from './nutrition.js';
+import { foodFromPortion } from './nutrition.js';
+import { rangeOf, personAge } from './ranges.js';
 
 const MEAL_KEYS = MEALS.map(m => m.key);
 
@@ -33,8 +34,6 @@ const BASELINE_METRIC = {
   ffmKg: null, bmrKcal: null, visceral: null, ecwRatio: null,
 };
 
-const SOURCE_LABEL = { gym: '健身房 TANITA MC-780MA', home: '家裡簡易型' };
-
 /* ---------- 小工具 ---------- */
 
 function isNum(v) {
@@ -53,45 +52,21 @@ function nz(v) {
 
 /* ---------- 提示詞一：照片估熱量 ---------- */
 
-// metric 是最近一次身體組成量測（Metric），沒給就用 goal-slim §二 的基準值。
-// 契約 §7 的參數表沒有 metric，但身體組成不在 Profile 裡，缺它提示詞就沒有上下文。
-// 2026-12-08 Tess 裁決：照片估算不需要身體組成與階段目標——那些只影響最後那句建議，
-// 估算本身用不到，而且等於把一堆身體數字送給外部的 AI。所以這支只留：
-// 減脂的立場（蛋白抓準、寧可高估）＋今天剩餘額度與蛋白缺口。
-// 身體資料只留在「期間分析報告」那支，那支本來就是在分析身體變化。
+// 估算一份餐點不需要知道是誰在吃：身體數字、每日目標、今天已經吃了多少都不送出去
+// （設計第 5 節）。只留「目標方向」，因為它決定拿不準的時候要往哪一邊估。
 //
 // 2026-12-16：多了一條「沒拍照，用打的」。同一支提示詞分岔，不另開一支——
 // 規則有十幾條（信封、範圍、錯誤示範），複製一份出去兩邊遲早漂移，而漂移的症狀
 // 是某一條路上的 AI 開始回我的程式擋不掉的形狀。hasPhotos 為假時有三處會變成假話：
 // 「照片裡的菜色」、結尾的「請完全依照片判斷」、還有畫面上那段隱私說明（在 ai.js）。
-export function buildPhotoPrompt({ profile, day, totals, note, meal, date, hasPhotos = true }) {
-  const p = profile || {};
-  const t = totals || {};
-  const d = day || {};
+export function buildPhotoPrompt({ profile, note, meal, date, hasPhotos = true }) {
 
   const mealKey = MEAL_KEYS.includes(meal) ? meal : MEAL_KEYS[0];
   // 日期只有兩個來源：畫面上選的，或今天。以前還會退到「最後一次量測的日期」，
   // 那會讓提示詞寫著一個幾天前的日期。
   const theDate = DATE_RE.test(date || '') ? date : todayIsoDate();
 
-  // 跟畫面上用同一支算：有氧只加回一半。這裡自己加過一次全額，AI 因此以為還能多吃。
-  const { ceiling } = kcalCeiling(p, d);
-  const eaten = nz(t.kcal);
-  const protTarget = nz(p.proteinTargetG);
-  const protEaten = nz(t.protein);
-  const protGap = Math.max(0, Math.round((protTarget - protEaten) * 10) / 10);
   const userNote = String(note || '').trim();
-
-  // 碳水是區間（兩端都不正常），跟熱量上限、蛋白目標不一樣，所以講法也不能沿用
-  // 「還剩多少」——低於下界時「還剩」會讀成離上界還有空間，語意反了。
-  const macro = macroTargets(p, d);
-  const carbEaten = nz(t.carb);
-  const carbSide = bandSide(carbEaten, macro.carb.lo, macro.carb.hi);
-  const carbGapText = carbSide === 'over'
-    ? `已經超出上界 ${Math.round((carbEaten - macro.carb.hi) * 10) / 10} g`
-    : carbSide === 'under'
-      ? `還差 ${Math.round((macro.carb.lo - carbEaten) * 10) / 10} g 才到下界`
-      : `還有 ${Math.round((macro.carb.hi - carbEaten) * 10) / 10} g 到上界`;
 
   return [
     '只回一段 JSON，放在 ```json 程式碼框裡，框外一個字都不要寫。',
@@ -117,7 +92,7 @@ export function buildPhotoPrompt({ profile, day, totals, note, meal, date, hasPh
       '請先扣掉不吃的部分再填，並在 `notes` 說你扣成多少',
     '- `confidence` 只能是 "high"、"medium"、"low"',
     '- 範圍：kcal 0–5000、protein 0–300、fat 0–300、carb 0–600、grams 0–5000、sodium 0–20000',
-    '- `notes` 一兩句：哪幾樣的份量你最沒把握，以及這一餐對我今天剩下的額度有什麼影響',
+    '- `notes` 一兩句：哪幾樣的份量你最沒把握、為什麼',
     '',
     '## 錯誤示範（這樣我的程式會整筆擋掉）',
     '```json',
@@ -125,13 +100,8 @@ export function buildPhotoPrompt({ profile, day, totals, note, meal, date, hasPh
     '```',
     '食物的欄位直接放在最外層、沒有信封，就是錯的。食物一定要放在 `items` 陣列裡。',
     '',
-    '## 我的情況（估算時用）',
-    '- 我在減脂，肌肉一公斤都不能掉，所以**蛋白質請抓準**；克數不確定時寧可把熱量估高，不要低估。' +
-      '碳水現在也有一個正常區間要抓準，不是越低越好，兩端都算不正常。',
-    `- 今天熱量上限 ${ceiling} kcal，已吃 ${Math.round(eaten)}，還剩 ${Math.round(ceiling - eaten)}。`,
-    `- 蛋白質目標 ${protTarget} g，已吃 ${num(protEaten)} g，還差 ${protGap} g。`,
-    `- 今天碳水正常區間 ${Math.round(macro.carb.lo)}~${Math.round(macro.carb.hi)} g，` +
-      `已吃 ${num(carbEaten)} g，${carbGapText}。`,
+    '## 估算時請注意',
+    `- ${ESTIMATE_LEAN[effectiveGoal(profile)]}`,
     '',
     hasPhotos ? '## 我的補充說明' : '## 我吃了什麼',
     hasPhotos
@@ -139,6 +109,20 @@ export function buildPhotoPrompt({ profile, day, totals, note, meal, date, hasPh
       // 沒照片時這段是唯一的輸入，所以畫面那邊不准讓它空著（ai.js 的 askEstimate）。
       : (userNote || '（沒有照片也沒有說明——這樣估不出來，請回一筆 name 為「無法估算」的項目。）'),
   ].join('\n');
+}
+
+// 拿不準的時候往哪一邊估。減脂怕低估熱量，增肌怕高估，沒有目標就取中間。
+const ESTIMATE_LEAN = {
+  cut: '我的目標是減脂，**蛋白質請抓準**；克數不確定時寧可把熱量估高，不要低估。',
+  gain: '我的目標是增肌，**蛋白質請抓準**；克數不確定時寧可把熱量與蛋白質估低一點，免得以為已經吃夠了。',
+  keep: '**蛋白質請抓準**；克數不確定時取最可能的數字，不要刻意高估或低估。',
+};
+
+// 健康狀況不送出去，但有飲食障礙病史的人不該收到減脂導向的說法。
+function effectiveGoal(profile) {
+  const p = profile || {};
+  if (Array.isArray(p.conditions) && p.conditions.includes('eatingDisorder')) return 'keep';
+  return p.goal === 'cut' || p.goal === 'gain' ? p.goal : 'keep';
 }
 
 function photoJsonExample(date, meal) {
@@ -190,6 +174,23 @@ function photoJsonExample(date, meal) {
 
 /* ---------- 提示詞二：期間分析報告 ---------- */
 
+const GOAL_ITEMS = {
+  cut: [
+    '2. **減重速率診斷**：健康區間是每週 0.5% 到 1% 體重。太快容易掉肌肉、太慢代表赤字不夠，' +
+      '兩種都請直接給「熱量該調整幾 kcal」的數字。',
+    '3. **平台期判定**：先排除鈉、經期、便祕、前一天高碳水這些假平台，確認是真平台才建議調整熱量。',
+  ],
+  gain: [
+    '2. **增重速率診斷**：每週增加超過體重 0.5%，多出來的多半是脂肪；幾乎沒增加代表吃得不夠。' +
+      '兩種都請直接給「熱量該調整幾 kcal」的數字。',
+    '3. **停滯判定**：體重不動時，先看熱量、蛋白質、重訓天數哪一項沒跟上。',
+  ],
+  keep: [
+    '2. **體重穩不穩定**：用 7 日平均看，一週變化超過 0.5% 就說明可能的原因。',
+    '3. **假變化**：先排除鈉、經期、便祕、前一天高碳水造成的水分變化。',
+  ],
+};
+
 export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
   const p = profile || {};
   const dayList = Array.isArray(days) ? days : [];
@@ -198,28 +199,49 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
   const home = metricList.filter(x => x.source === 'home');
   const latestGym = gym.length ? gym[gym.length - 1] : BASELINE_METRIC;
 
+  const goal = effectiveGoal(p);
+  const lastDate = dayList.length ? dayList[dayList.length - 1].date : todayIsoDate();
+  const age = personAge(p, lastDate);
+  // 沒有設的目標整項略過：寫 0 會讓 AI 真的拿 0 去算達成率。
+  const targets = [
+    p.kcalTargetBase ? `每日熱量上限 ${p.kcalTargetBase} kcal` : '',
+    p.kcalFloor ? `熱量下限 ${p.kcalFloor} kcal` : '',
+    p.proteinTargetG ? `蛋白質目標 ${p.proteinTargetG} g` : '',
+    p.tdeeFormula ? `公式估 TDEE ${p.tdeeFormula} kcal` : '',
+  ].filter(Boolean);
+  const stage = [
+    p.goalBodyFatPct ? `體脂 ${num(p.goalBodyFatPct)}%` : '',
+    p.goalWeightKg ? `體重 ${num(p.goalWeightKg)} kg` : '',
+  ].filter(Boolean);
+  const muscle = rangeOf('muscleKg', p, latestGym, lastDate);
+  const ecw = rangeOf('ecwRatio', p, latestGym, lastDate);
+  const ecwHigh = ecw && ecw.max !== null && isNum(latestGym.ecwRatio) && latestGym.ecwRatio > ecw.max;
+  const kcalWord = goal === 'gain' ? '熱量是不是吃得不夠' : '熱量是不是壓得太低';
+
   const lines = [
-    '你是我的減脂教練兼數據分析師。以下是我這段期間的全部實測資料，請做一份期間分析報告。',
+    `你是我的${{ cut: '減脂', gain: '增肌', keep: '健康管理' }[goal]}教練兼數據分析師。以下是我這段期間的全部實測資料，請做一份期間分析報告。`,
     '',
     '## 我是誰',
-    `- ${isNum(p.age) ? p.age : 32} 歲，${p.sex === 'male' ? '男性' : '女性'}，身高 ${num(p.heightCm, 0)} cm`,
-    `- 每日熱量目標 ${nz(p.kcalTargetBase)} kcal、蛋白質目標 ${nz(p.proteinTargetG)} g、` +
-      `公式估 TDEE ${nz(p.tdeeFormula)} kcal（活動係數 ${num(p.activityFactor, 3)}）`,
-    `- 階段目標：體脂 ${num(p.goalBodyFatPct, 0)}%、體重 ${num(p.goalWeightKg)} kg，` +
-      `期程 ${num(p.goalWeeks, 0)} 週`,
-    `- 最近一次健身房量測（${latestGym.date}）：體重 ${num(latestGym.weightKg)} kg、` +
+    `- 年齡 ${age === null ? '未提供' : `${age} 歲`}，性別 ${{ male: '男性', female: '女性' }[p.sex] || '未提供'}，` +
+      `身高 ${isNum(p.heightCm) ? `${num(p.heightCm)} cm` : '未提供'}`,
+    `- 目標方向：${{ cut: '減脂', gain: '增肌', keep: '維持' }[goal]}`,
+    targets.length ? `- ${targets.join('、')}` : '- 我沒有設每日目標，請不要自己補一個，也不要算達成率',
+    ...(stage.length ? [`- 階段目標：${stage.join('、')}`] : []),
+    ...(latestGym.date ? [
+      `- 最近一次專業機台量測（${latestGym.date}）：體重 ${num(latestGym.weightKg)} kg、` +
       `體脂率 ${num(latestGym.bodyFatPct)}%、肌肉量 ${num(latestGym.muscleKg)} kg、` +
       `除脂體重 ${num(latestGym.ffmKg)} kg、BMR ${num(latestGym.bmrKcal, 0)} kcal、` +
-      `細胞外液比例 ${num(latestGym.ecwRatio)}%`,
+      `細胞外液比例 ${num(latestGym.ecwRatio)}%`] : ['- 還沒有專業機台的量測']),
     '',
     '## 讀這份資料前必須知道的三件事',
     '',
-    `1. **掉肌肉比掉得慢更嚴重。** 我的肌肉量 ${num(latestGym.muscleKg)} kg 已經貼在理想範圍下緣 38.5 kg。`,
-    '   請據此判斷我的熱量赤字是不是開得太大：只要健身房量測顯示肌肉量或除脂體重在下降，',
-    '   不管體重掉得多漂亮都要發警告，並直接告訴我熱量要往上調幾 kcal、蛋白質要加幾克。',
-    '   「減得太慢」可以忍，「掉肌肉」不可以。',
+    '1. **掉肌肉要優先講。** ' + (isNum(latestGym.muscleKg)
+      ? `我的肌肉量是 ${num(latestGym.muscleKg)} kg${muscle && muscle.min !== null ? `，理想範圍的下緣是 ${muscle.min} kg` : ''}。` : ''),
+    `   請據此判斷我的${kcalWord}：只要專業機台的量測顯示肌肉量或除脂體重在下降，`,
+    '   不管體重走勢多漂亮都要發警告，並直接告訴我熱量要往上調幾 kcal、蛋白質要加幾克。',
     '',
-    `2. **看移動平均，不要看單日。** 我的細胞外液比例 ${num(latestGym.ecwRatio)}% 偏高，單日體重波動比一般人大。`,
+    '2. **看移動平均，不要看單日。**' + (ecwHigh
+      ? ` 我的細胞外液比例 ${num(latestGym.ecwRatio)}%，高於參考上限 ${ecw.max}%，單日體重波動可能比較大。` : ''),
     '   任何關於體重趨勢的判斷都請用 7 日移動平均或線性回歸，不要拿某兩天的單日數字相減下結論。',
     '   看到單日跳動先想到水分、鈉、經期、便祕，不要當成脂肪變化。',
     '',
@@ -259,7 +281,8 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
     lines.push(`- 實測 TDEE ${Math.round(measuredTdee.tdee)} kcal`,
       `- 兩次量測相隔 ${measuredTdee.daysUsed} 天，期間體重變化 ${num(measuredTdee.weightDeltaKg, 2)} kg，` +
       `平均攝取 ${Math.round(nz(measuredTdee.avgIntake))} kcal`,
-      `- 對照公式估值 ${nz(p.tdeeFormula)} kcal，差距 ${Math.round(measuredTdee.tdee - nz(p.tdeeFormula))} kcal`);
+      ...(p.tdeeFormula
+        ? [`- 對照公式估值 ${p.tdeeFormula} kcal，差距 ${Math.round(measuredTdee.tdee - p.tdeeFormula)} kcal`] : []));
   } else {
     lines.push('- 資料不足 7 天，還算不出實測值。請在報告裡說明「目前只能用公式估值」，不要假裝算得出來。');
   }
@@ -270,19 +293,20 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
     '以下 12 項，**資料夠就回、資料不夠就明說哪一項缺什麼資料**，不要憑印象補洞：',
     '',
     '1. **實測 TDEE**：用 14 天滾動回歸重算一次，並指出有沒有代謝適應（實測值一路往下掉）。',
-    '2. **減重速率診斷**：健康區間是每週 0.5% 到 1% 體重。太快代表在掉肌肉、太慢代表赤字不夠，' +
-      '兩種都請直接給「熱量該調整幾 kcal」的數字。',
-    '3. **平台期判定**：先排除鈉、經期、便祕、前一天高碳水這些假平台，確認是真平台才建議降熱量或 refeed。',
-    '4. **體組成改善**：體重不動但圍度在減就是成功。這一項對我特別重要，' +
-      '因為我的目標本來就是換組成不是掉重，請優先看圍度與體脂率而不是體重數字。',
+    ...GOAL_ITEMS[goal],
+    '4. **體組成改善**：請優先看圍度與體脂率，不要只看體重數字。體重不動但腰圍在減，也是進步。',
     '5. **食物層級歸因**：這段期間熱量前五名的食物，以及蛋白質 CP 值排行（蛋白 g 除以 kcal）。',
-    '6. **蛋白缺口補法**：用我實際吃過的食物算，「再加 X 克 Y 就補滿目標，多 Z kcal」。',
+    p.proteinTargetG
+      ? '6. **蛋白缺口補法**：用我實際吃過的食物算，「再加 X 克 Y 就補滿目標，多 Z kcal」。'
+      : '6. **蛋白質來源**：我沒有設蛋白目標，請只列出平均吃了多少、主要來自哪幾樣食物。',
     '7. **平日與週末落差**：攝取、達成率、體重走勢各差多少。',
     '8. **滯後相關**：前一天高鈉或高碳水對隔天體重的影響，以及喝水量與體重波動的關係。',
-    '9. **預測**：照目前速率幾週到目標；要在特定日期前達標，熱量要調到多少。',
+    stage.length
+      ? '9. **預測**：照目前速率幾週到目標；要在特定日期前達標，熱量要調到多少。'
+      : '9. **預測**：我沒有設階段目標，請只講照目前速率，四週後大概會在哪裡。',
     '10. **區間不要單點**：任何估算值請給區間並標明哪部分是估的。',
     '11. **本週回顧**：一頁，含這段期間攝取、達成率、體重趨勢、圍度變化，以及**下週要改的一件事**（只給一件）。',
-    '12. **肌肉流失預警**：見上面第 1 點。肌肉量或除脂體重只要往下，就算體重掉得漂亮也要發警告。',
+    '12. **肌肉流失預警**：見上面第 1 點。肌肉量或除脂體重只要往下，就算體重走勢漂亮也要發警告。',
     '',
     '## 回覆格式',
     '',
@@ -1124,7 +1148,7 @@ export function mealEstimateResponseSchema(Schema) {
             kcal: g('這一樣的熱量 kcal，取你估的中位數。'),
             kcal_low: g('熱量區間下界，必須小於或等於 kcal。'),
             kcal_high: g('熱量區間上界，必須大於或等於 kcal。'),
-            protein: g('蛋白質公克。我在減脂，這一項請抓準。'),
+            protein: g('蛋白質公克，這一項請抓準。'),
             fat: g('脂肪公克。'),
             carb: g('碳水化合物公克。'),
             sodium: Schema.number({ description: '鈉，毫克。估不出來就填 null。', nullable: true }),

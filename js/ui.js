@@ -1,6 +1,7 @@
 // Slim · 共用 DOM 工具。契約 §4 與 §6。
 // 設計權威是 design-demos/dir-1.html「雙軌量柱」：方角、骨白／陶褐、表格是主角。
 
+import { gaugeOpts } from './tracks.js';
 import { weekdayLabel, parseDate } from './nutrition.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -389,6 +390,15 @@ export function gauge({
     role: 'img',
     'aria-label': title,
   }, kids);
+}
+
+// 一項營養素的量柱。沒有目標就沒有線可以畫，改成同樣高度的一格數字，不畫一根假的柱子。
+export function trackGauge(t, height, compact) {
+  if (t.kind !== 'plain') return gauge(gaugeOpts(t, height, compact));
+  return el('div', { class: 'gauge-plain', style: { height: `${height}px` } },
+    el('b', { class: 'mono' }, fmt.num(t.value, t.dec)),
+    el('span', null, `${t.label} ${t.unit}`),
+    t.why ? el('small', null, t.why) : null);
 }
 
 // ---- 克數輸入。契約 §6 寫死的行為 ----

@@ -5,12 +5,17 @@ import {
   dayTotals, mealTotals, kcalCeiling, macroTargets, bandSide, carbSharePct, proteinGap,
   CARDIO_REFUND, scaleFood, addDays, todayKey, foodFromPortion, allowedBasis,
 } from '../nutrition.js';
-import { el, clear, fmt, gauge, numberStepper, toast } from '../ui.js';
+import { el, clear, fmt, trackGauge, numberStepper, toast } from '../ui.js';
+import {
+  TRACKS, displayOf, tracksOf, isOver, limitText, noteText, noGoalText,
+} from '../tracks.js';
 import { TK, SANS, MONO, COND } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
 
 const WATER_STEPS = [100, 250, 500];
 const CARDIO_DEFAULT = 200;
+
+const LIMIT_ID = { kcal: 'kcal-ceiling', protein: 'protein-target', carb: 'carb-band', fat: 'fat-band' };
 
 const E = el;
 
@@ -89,27 +94,27 @@ export default {
       const totals = dayTotals(day);
       const ceil = kcalCeiling(ctx.profile, day);
       const macro = macroTargets(ctx.profile, day);
+      const show = displayOf(ctx.profile);
+      const tracks = tracksOf(ctx.profile, day, totals);
+      const toggle = (which) => { expanded = expanded === which ? null : which; render(); };
       const root = E('div', { style: { background: TK.paper, color: TK.ink, fontFamily: SANS, minHeight: '100%' } });
 
       root.appendChild(header(lastMetric, ctx.date));
-      root.appendChild(twinReadout(totals, ceil, macro, ctx.profile, (which) => {
-        expanded = expanded === which ? null : which;
-        render();
-      }));
-      root.appendChild(twinGauges(totals, ceil, macro, ctx.profile, (which) => {
-        expanded = expanded === which ? null : which;
-        render();
-      }));
-      if (expanded === 'kcal') root.appendChild(kcalDetail(totals, ceil));
-      if (expanded === 'protein') root.appendChild(proteinDetail(totals, ctx.profile, foods));
-      if (expanded === 'carb') root.appendChild(carbDetail(totals, macro));
-      if (expanded === 'fat') root.appendChild(fatDetail(totals, macro));
+      if (show.num.length) root.appendChild(readouts(tracks, show.num, toggle));
+      if (show.bar.length) root.appendChild(gauges(tracks, show.bar, toggle));
+      if (expanded && show.visible.includes(expanded)) {
+        const t = tracks[expanded];
+        if (t.kind === 'plain' || !DETAIL[expanded]) root.appendChild(simpleDetail(t));
+        else root.appendChild(DETAIL[expanded](totals, { ceil, macro }));
+      }
       root.appendChild(sectionLabel(isToday() ? '今日食物' : '那一天的食物', true));
-      root.appendChild(foodTable(totals));
-      root.appendChild(sectionLabel('飲水', true));
-      root.appendChild(waterBlock());
+      root.appendChild(foodTable(totals, show.cols));
+      if (show.water) {
+        root.appendChild(sectionLabel('飲水', true));
+        root.appendChild(waterBlock());
+      }
       root.appendChild(sectionLabel('運動', true));
-      root.appendChild(exerciseBlock(ceil));
+      root.appendChild(exerciseBlock(ceil, tracks.kcal.kind === 'plain'));
       root.appendChild(footer());
       if (editing) root.appendChild(editSheet());
       return root;
@@ -138,115 +143,62 @@ export default {
         E('div', { style: { textAlign: 'right' } }, ...right));
     }
 
-    // ---------- 雙軌讀數 ----------
-    function twinReadout(totals, ceil, macro, profile, onOpen) {
-      const left = Math.round(ceil.ceiling - totals.kcal);
-      const gap = proteinGap(profile, totals);
-      const cell = (opts) => {
-        const c = E('div', {
-          onclick: () => onOpen(opts.which),
-          dataset: { testid: `readout-${opts.which}` },
+    // ---------- 讀數與量柱 ----------
+    // 顯示哪幾項、每一項的目標與那句話，都由 tracks.js 決定；這裡只管排版。
+    const toneOf = (t) => (isOver(t) ? TK.alertInk : TK.ink70);
+
+    function readouts(tracks, keys, onOpen) {
+      const cell = (key, divider) => {
+        const t = tracks[key];
+        return E('div', {
+          onclick: () => onOpen(key),
+          dataset: { testid: `readout-${key}` },
           style: {
             flex: '1', padding: '12px 14px 11px', cursor: 'pointer', borderRadius: '18px',
-            borderRight: opts.divider ? `2px dashed ${TK.cardSunk}` : 'none',
-            background: expanded === opts.which ? TK.cardSunk : 'transparent',
+            borderRight: divider ? `2px dashed ${TK.cardSunk}` : 'none',
+            background: expanded === key ? TK.cardSunk : 'transparent',
           },
         },
-          E('div', { style: { fontSize: '13px', color: TK.ink70, letterSpacing: '2px' } }, opts.cap),
+          E('div', { style: { fontSize: '13px', color: TK.ink70, letterSpacing: '2px' } }, t.label),
           E('div', { style: { display: 'flex', alignItems: 'baseline', gap: '5px' } },
-            E('span', { style: { fontFamily: COND, fontSize: '42px', fontWeight: '700', lineHeight: '1', color: opts.tone } }, opts.big),
+            E('span', { style: { fontFamily: COND, fontSize: '42px', fontWeight: '700', lineHeight: '1', color: key === 'kcal' ? TK.accentInk : TK.ink } }, n0(t.value)),
             // nowrap：區間型那兩格的 "/ 114~146 g" 在 390px 下會從「146」與「g」之間
             // 斷開，讀起來像兩個數字。整串一起換行才看得懂。
             E('span', {
-              dataset: { testid: opts.limitTestid },
+              dataset: { testid: LIMIT_ID[key] || `${key}-limit` },
               style: { fontFamily: MONO, fontSize: '14px', color: TK.ink62, whiteSpace: 'nowrap' },
-            }, opts.small)),
-          E('div', { style: { fontSize: '13px', color: opts.noteTone || TK.ink70, marginTop: '3px' } }, opts.note));
-        return c;
+            }, limitText(t))),
+          E('div', { style: { fontSize: '13px', color: toneOf(t), marginTop: '3px' } }, noteText(t)));
       };
-      // 區間型的那兩格（碳水／脂肪）。三種狀態都要講得出來——只講「還有多少」的話，
-      // 低於下界那天會顯示「還有 -5 g」這種讀不懂的句子。
-      //
-      // 「還沒到下界」刻意**不轉警示色**：早上十點碳水當然還沒到，那不是做錯事。
-      // 蛋白那格沒填滿時也是一樣的處理。紅色只留給超出上界。
-      const bandNote = (value, lo, hi, unit) => {
-        const side = bandSide(value, lo, hi);
-        if (side === 'over') return `已超出 ${n1(value - hi)} ${unit}`;
-        if (side === 'under') return `還差 ${n1(lo - value)} ${unit} 到下界`;
-        return `區間內，還可吃 ${n1(hi - value)} ${unit}`;
-      };
-      const bandTone = (value, lo, hi) => (bandSide(value, lo, hi) === 'over' ? TK.alertInk : TK.ink70);
-
-      const row = (...cells) => E('div', { style: { display: 'flex' } }, ...cells);
-      return E('div', { style: card({ padding: '2px 2px' }) },
-        row(
-          cell({
-            which: 'kcal', divider: true, cap: '熱量', tone: TK.accentInk,
-            big: n0(totals.kcal), small: `/ ${n0(ceil.ceiling)}`, limitTestid: 'kcal-ceiling',
-            // 有氧換來的空間要分開講：她要看的是「就算那段不吃，還剩多少」。
-            note: (left >= 0 ? `還可以吃 ${n0(left)} kcal` : `已超出上限 ${n0(-left)} kcal`)
-              + (ceil.cardio > 0
-                ? (ceil.base - totals.kcal >= 0
-                  ? `（不吃有氧那段還有 ${n0(ceil.base - totals.kcal)}）`
-                  : `（已吃掉有氧那段 ${n0(totals.kcal - ceil.base)}）`)
-                : ''),
-            noteTone: left >= 0 ? TK.ink70 : TK.alertInk,
-          }),
-          cell({
-            which: 'protein', divider: false, cap: '蛋白', tone: TK.ink,
-            big: n0(totals.protein), small: `/ ${n0(profile.proteinTargetG)} g`, limitTestid: 'protein-target',
-            note: gap > 0 ? `還差 ${n1(gap)} g 才填滿` : '已填滿',
-          })),
-        E('div', { style: { height: '2px', background: TK.cardSunk, margin: '2px 10px', borderRadius: '2px' } }),
-        row(
-          cell({
-            which: 'carb', divider: true, cap: '碳水', tone: TK.ink,
-            big: n0(totals.carb),
-            small: `/ ${n0(macro.carb.lo)}~${n0(macro.carb.hi)} g`, limitTestid: 'carb-band',
-            note: bandNote(totals.carb, macro.carb.lo, macro.carb.hi, 'g'),
-            noteTone: bandTone(totals.carb, macro.carb.lo, macro.carb.hi),
-          }),
-          cell({
-            which: 'fat', divider: false, cap: '脂肪', tone: TK.ink,
-            big: n0(totals.fat),
-            small: `/ ${n0(macro.fat.lo)}~${n0(macro.fat.hi)} g`, limitTestid: 'fat-band',
-            note: bandNote(totals.fat, macro.fat.lo, macro.fat.hi, 'g'),
-            noteTone: bandTone(totals.fat, macro.fat.lo, macro.fat.hi),
-          })));
+      const kids = [];
+      for (let i = 0; i < keys.length; i += 2) {
+        if (i) kids.push(E('div', { style: { height: '2px', background: TK.cardSunk, margin: '2px 10px', borderRadius: '2px' } }));
+        const pair = keys.slice(i, i + 2);
+        kids.push(E('div', { style: { display: 'flex' } }, ...pair.map((k, j) => cell(k, j === 0 && pair.length > 1))));
+      }
+      return E('div', { style: card({ padding: '2px 2px' }) }, ...kids);
     }
 
-    // 三軌量柱。2026-12-22 從兩軌改成三軌，順手把版面改成「依陣列長度排」——
-    // 原本是兩個呼叫中間硬插一條分隔線，加第三根就得再插一條、加第四根再插一條。
-    // 現在加脂肪那根只要往陣列裡多推一筆。
-    function twinGauges(totals, ceil, macro, profile, onOpen) {
-      const cols = [
-        ['kcal', gauge({
-          kind: 'ceiling', value: totals.kcal, target: ceil.ceiling, unit: 'kcal', label: 'kcal', height: 164,
-          floorMin: profile.kcalFloor, baseLine: ceil.base,
-        })],
-        ['protein', gauge({
-          kind: 'floor', value: totals.protein, target: profile.proteinTargetG,
-          unit: 'g', label: '蛋白 g', height: 164,
-        })],
-        ['carb', gauge({
-          kind: 'band', value: totals.carb, bandLo: macro.carb.lo, bandHi: macro.carb.hi,
-          unit: 'g', label: '碳水 g', height: 164,
-        })],
-      ];
-      const kids = [];
-      cols.forEach(([which, svg], i) => {
-        if (i > 0) {
+    // 量柱一排最多三根，超過就換下一排：手機寬度再多一根，刻度的字會疊在一起。
+    function gauges(tracks, keys, onOpen) {
+      const rows = [];
+      for (let i = 0; i < keys.length; i += 3) {
+        const kids = [];
+        keys.slice(i, i + 3).forEach((key, j) => {
+          if (j) {
+            kids.push(E('div', {
+              style: { width: '2px', background: TK.cardSunk, margin: '6px 0 40px', borderRadius: '2px' },
+            }));
+          }
           kids.push(E('div', {
-            style: { width: '2px', background: TK.cardSunk, margin: '6px 0 40px', borderRadius: '2px' },
-          }));
-        }
-        kids.push(E('div', {
-          onclick: () => onOpen(which),
-          dataset: { testid: `gauge-${which}` },
-          style: { flex: '1', minWidth: '0', cursor: 'pointer' },
-        }, svg));
-      });
-      return E('div', { style: card({ display: 'flex', padding: '10px 6px 0' }) }, ...kids);
+            onclick: () => onOpen(key),
+            dataset: { testid: `gauge-${key}` },
+            style: { flex: '1', minWidth: '0', cursor: 'pointer' },
+          }, trackGauge(tracks[key], 164)));
+        });
+        rows.push(E('div', { style: { display: 'flex' } }, ...kids));
+      }
+      return E('div', { style: card({ padding: '10px 6px 0' }) }, ...rows);
     }
 
     // ---------- 展開的明細 ----------
@@ -262,6 +214,33 @@ export default {
         E('span', { style: { fontSize: '14px', color: TK.ink70 } }, k),
         E('span', { style: { fontFamily: MONO, fontSize: '15px', color: tone || TK.ink } }, v));
     }
+
+    // 沒有目標可以比的那幾項：只講吃了多少、來自哪幾餐。
+    function simpleDetail(t) {
+      const text = (v) => `${fmt.num(v, t.dec)} ${t.unit}`;
+      const rows = MEALS
+        .map((m) => ({ m, items: day.meals[m.key] || [] }))
+        .filter((r) => r.items.length)
+        .map((r) => {
+          const v = mealTotals(r.items)[t.key];
+          return kvRow(r.m.label, Number.isFinite(v) ? text(v) : '沒有資料');
+        });
+      return panel(
+        E('div', { style: { fontSize: '15px', fontWeight: '700', letterSpacing: '1px', marginBottom: '6px' } }, `${t.label}明細`),
+        kvRow('已吃', Number.isFinite(t.value) ? text(t.value) : '沒有資料'),
+        t.target ? kvRow(t.kind === 'ceiling' ? '每日上限' : '每日目標', text(t.target)) : null,
+        ...rows,
+        noteText(t) ? E('div', { style: { marginTop: '12px', fontSize: '14px', color: TK.ink70, lineHeight: '1.7' } }, `${noteText(t)}。`) : null,
+        t.key === 'sugar' ? E('div', { style: { marginTop: '8px', fontSize: '13px', color: TK.ink62, lineHeight: '1.7' } },
+          '這是標示上的總糖，已經包含在碳水裡。') : null);
+    }
+
+    const DETAIL = {
+      kcal: (totals, x) => kcalDetail(totals, x.ceil),
+      protein: (totals) => proteinDetail(totals, ctx.profile, foods),
+      carb: (totals, x) => carbDetail(totals, x.macro),
+      fat: (totals, x) => fatDetail(totals, x.macro),
+    };
 
     function kcalDetail(totals, ceil) {
       const rows = MEALS
@@ -325,7 +304,7 @@ export default {
 
       return panel(head,
         E('div', { style: { fontSize: '14px', color: TK.ink70, lineHeight: '1.7' } },
-          `目標 ${n0(profile.proteinTargetG)} g 是下限。肌肉已在理想下緣，這條線不能欠。`),
+          `目標 ${n0(profile.proteinTargetG)} g 是下限，盡量每天吃滿。`),
         picks.length ? table : E('div', { style: { marginTop: '10px', fontSize: '13px', color: TK.ink62 } }, '食物庫還沒有可以補蛋白的項目。'),
         E('div', { style: { marginTop: '10px', fontSize: '13px', color: TK.ink62, lineHeight: '1.7' } },
           '依蛋白 CP 值（蛋白 g / kcal）排序，份量是補滿缺口所需的量。'));
@@ -393,7 +372,7 @@ export default {
         E('div', { style: { fontSize: '15px', fontWeight: '700', letterSpacing: '1px', marginBottom: '6px' } }, '脂肪區間'),
         ...rows,
         E('div', { style: { marginTop: '12px', fontSize: '14px', color: TK.ink70, lineHeight: '1.7' } },
-          '2026-12-22 起脂肪不再是自己設的上限，而是推導值：今日熱量上限 '
+          '脂肪不用自己設，是推算出來的：今日熱量上限 '
           + `${n0(c.ceiling)} kcal 扣掉蛋白 ${n0(c.proteinKcal)} kcal、再扣掉碳水之後剩下的那塊。`
           + '所以它也是一個區間——碳水吃得多，脂肪就剩得少，兩者在搶同一塊空間。'),
         f.floor !== null && totals.fat < f.floor
@@ -419,7 +398,8 @@ export default {
       return E('td', { style }, content);
     }
 
-    function foodTable(totals) {
+    function foodTable(totals, cols) {
+      const cellText = (v, key) => (Number.isFinite(v) ? fmt.num(v, TRACKS[key].dec) : '—');
       const body = E('tbody', {});
       MEALS.forEach((m) => {
         const items = day.meals[m.key] || [];
@@ -429,32 +409,30 @@ export default {
             colSpan: '2',
             style: { padding: '12px 0 7px', borderBottom: `1px solid ${TK.line}` },
           }, E('span', { style: pill() }, m.label)),
-          subTd(items.length ? n0(sub.kcal) : '—'),
-          subTd(items.length ? n1(sub.protein) : '—'),
-          subTd(items.length ? n1(sub.carb) : '—')));
+          ...cols.map((k) => subTd(items.length ? cellText(sub[k], k) : '—'))));
         if (!items.length) {
           body.appendChild(E('tr', {},
-            E('td', { colSpan: '5', style: { fontSize: '13px', color: TK.ink62, padding: '9px 0', borderBottom: `1px solid ${TK.lineFaint}` } }, '尚未記錄')));
+            E('td', { colSpan: String(2 + cols.length), style: { fontSize: '13px', color: TK.ink62, padding: '9px 0', borderBottom: `1px solid ${TK.lineFaint}` } }, '尚未記錄')));
         }
-        items.forEach((item) => body.appendChild(itemRow(m.key, item)));
+        items.forEach((item) => body.appendChild(itemRow(m.key, item, cols, cellText)));
       });
       body.appendChild(E('tr', { dataset: { testid: 'grand-total' } },
         totalTd('合計', 'left', { fontWeight: '700' }),
         totalTd('', 'left'),
-        totalTd(n0(totals.kcal), 'right', { fontWeight: '700', color: TK.accentInk, fontFamily: MONO }),
-        totalTd(n1(totals.protein), 'right', { fontWeight: '700', fontFamily: MONO }),
-        totalTd(n1(totals.carb), 'right', { fontWeight: '700', fontFamily: MONO })));
+        ...cols.map((k) => totalTd(cellText(totals[k], k), 'right', {
+          fontWeight: '700', fontFamily: MONO, ...(k === 'kcal' ? { color: TK.accentInk } : null),
+        }))));
 
-      // 四欄變五欄（2026-12-22 加碳水）。食物名那欄讓出最多：它有 ellipsis 接得住，
-      // 其餘四欄是數字，窄到換行就讀不成一個數。
+      // 有量柱的項目才有一欄，最多三欄（tracks.js 決定）。食物名那欄讓出最多：
+      // 它有 ellipsis 接得住，其餘是數字，窄到換行就讀不成一個數。
+      const widths = [
+        ['70%', '30%'], ['50%', '25%', '25%'], ['42%', '22%', '18%', '18%'], ['32%', '20%', '17%', '15%', '16%'],
+      ][cols.length];
       return E('div', { style: card({ padding: '4px 14px 10px' }) },
         E('table', { dataset: { testid: 'food-table' }, style: { width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' } },
-          E('colgroup', {},
-            E('col', { style: { width: '32%' } }), E('col', { style: { width: '20%' } }),
-            E('col', { style: { width: '17%' } }), E('col', { style: { width: '15%' } }),
-            E('col', { style: { width: '16%' } })),
+          E('colgroup', {}, ...widths.map((w) => E('col', { style: { width: w } }))),
           E('thead', {}, E('tr', {},
-            th('食物'), th('份量', 'right'), th('熱量', 'right'), th('蛋白', 'right'), th('碳水', 'right'))),
+            th('食物'), th('份量', 'right'), ...cols.map((k) => th(TRACKS[k].label, 'right')))),
           body));
     }
 
@@ -477,7 +455,7 @@ export default {
     }
 
     // 一列：左滑或長按解除保險後刪除，點擊編輯，桌面永遠看得到刪除鈕。
-    function itemRow(mealKey, item) {
+    function itemRow(mealKey, item, cols, cellText) {
       const wraps = [];
       const cellWrap = (content, align, extra) => {
         const w = E('span', { style: Object.assign({ display: 'block', textAlign: align || 'left' }, extra || {}) }, content);
@@ -509,9 +487,9 @@ export default {
       },
         nameTd,
         td(cellWrap(amountText, 'right', { fontFamily: MONO, fontSize: '13px', color: TK.ink70 }), 'right'),
-        td(cellWrap(n0(item.kcal), 'right', { fontFamily: MONO, color: TK.accentInk }), 'right'),
-        td(cellWrap(n1(item.protein), 'right', { fontFamily: MONO }), 'right'),
-        td(cellWrap(n1(item.carb), 'right', { fontFamily: MONO }), 'right'));
+        ...cols.map((k) => td(cellWrap(cellText(item[k], k), 'right', {
+          fontFamily: MONO, ...(k === 'kcal' ? { color: TK.accentInk } : null),
+        }), 'right')));
 
       // 解除保險是這一列自己的事：就地改樣式，不整屏重繪，否則手勢中途節點會被換掉。
       let startX = 0;
@@ -824,7 +802,7 @@ export default {
         E('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
           E('span', { dataset: { testid: 'water-readout' }, style: { fontFamily: MONO, fontSize: '16px' } }, target ? `${n0(got)} / ${n0(target)} ml` : `${n0(got)} ml`),
           E('span', { style: { fontSize: '13px', color: target && got >= target ? TK.ink70 : TK.ink62 } },
-            !target ? '沒有設目標' : got >= target ? '已達標' : `還差 ${n0(target - got)} ml`)),
+            !target ? noGoalText(ctx.profile) : got >= target ? '已達標' : `還差 ${n0(target - got)} ml`)),
         !target ? null : E('div', { style: { height: '12px', background: TK.cardSunk, marginTop: '10px', borderRadius: '999px', boxShadow: SUNK } },
           E('div', { style: { height: '12px', width: `${pct}%`, background: TK.accent, borderRadius: '999px' } })),
         E('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
@@ -837,7 +815,7 @@ export default {
     }
 
     // ---------- 運動 ----------
-    function exerciseBlock(ceil) {
+    function exerciseBlock(ceil, noCeiling) {
       const cardio = day.cardioKcal;
       const box = E('input', {
         type: 'checkbox',
@@ -854,13 +832,13 @@ export default {
         const raw = input.value.trim();
         if (raw === '') {
           persist((d) => { d.cardioKcal = null; });
-          toast('有氧消耗已清掉，今日上限回到基礎值', 'info');
+          toast(noCeiling ? '有氧消耗已清掉' : '有氧消耗已清掉，今日上限回到基礎值', 'info');
           return;
         }
         const v = Math.max(0, Number(raw));
         if (!Number.isFinite(v)) { toast('有氧消耗要填數字', 'error'); return; }
         persist((d) => { d.cardioKcal = v; });
-        toast(`有氧 ${n0(v)} kcal 已存，今日上限加回一半 ${n0(v * CARDIO_REFUND)}`, 'ok');
+        toast(`有氧 ${n0(v)} kcal 已存${noCeiling ? '' : `，今日上限加回一半 ${n0(v * CARDIO_REFUND)}`}`, 'ok');
       };
 
       const input = E('input', {
@@ -901,7 +879,7 @@ export default {
             style: ghostBtn({ width: 'auto', padding: '8px 11px', fontSize: '14px' }),
           }, `填 ${CARDIO_DEFAULT}`)),
         E('div', { style: { fontSize: '12px', color: TK.ink62, marginTop: '8px', lineHeight: '1.6' } }, '填機台顯示的數字'),
-        E('div', {
+        noCeiling ? null : E('div', {
           dataset: { testid: 'ceiling-explain' },
           style: { fontSize: '14px', color: ceil.cardio ? TK.ink : TK.ink62, marginTop: '6px', lineHeight: '1.6' },
         }, ceil.cardio

@@ -209,10 +209,7 @@ export async function createFirestoreStore(handle) {
   const raw = {
     async getProfile() {
       const snap = await F.getDoc(docRef('profile', 'me'));
-      if (snap.exists()) return { ...DEFAULT_PROFILE, ...snap.data() };
-      const fresh = { ...DEFAULT_PROFILE, updatedAt: nowIso() };
-      await written(F.setDoc(docRef('profile', 'me'), fresh));
-      return fresh;
+      return { ...DEFAULT_PROFILE, ...(snap.exists() ? snap.data() : {}) };
     },
     async setProfile(patch) {
       const next = { ...patch, updatedAt: nowIso() };

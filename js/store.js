@@ -105,10 +105,7 @@ export function createLocalStore(storageArg) {
 
     async getProfile() {
       const got = read(K_PROFILE, null);
-      if (got) return { ...DEFAULT_PROFILE, ...got };
-      const fresh = { ...DEFAULT_PROFILE, updatedAt: nowIso() };
-      write(K_PROFILE, fresh);
-      return fresh;
+      return { ...DEFAULT_PROFILE, ...(got || {}) };
     },
     async setProfile(patch) {
       const current = await store.getProfile();

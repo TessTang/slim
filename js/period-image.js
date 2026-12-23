@@ -96,7 +96,7 @@ export function periodTextOf(data) {
     '0123456789 /,.:％%＋+-－~～kcal g ml kg',
     '期間報告 共 天 平均每天 期間平均 達標天數 熱量 蛋白 碳水 脂肪 鈉 飲水',
     '上限內 吃滿 在區間 碳水佔比 有氧 重訓 體重變化 每週 尚無資料 資料不足 實測 公式估',
-    '每日熱量與上限 每日蛋白 每日碳水 體重趨勢 移動平均 家裡 健身房 正常區間 目標',
+    '沒有設目標 每日熱量與上限 每日蛋白 每日碳水 體重趨勢 移動平均 家裡 健身房 正常區間 目標',
     '重點分析 下週只改這一件事 這份報告沒有附摘要 沒有紀錄的那幾天不計入平均',
     '資料由這台裝置自己算 分析文字來自 AI 產生於',
     String(data.from || ''), String(data.to || ''),
@@ -190,6 +190,12 @@ function drawHead(ctx, from, to, summary) {
 /* ── 區一 · 期間平均與達標天數 ──
    八格：上排四個營養素的每日平均，下排四個「這段期間做到幾天」。
    格數寫在陣列裡，日後要加一格不用動版面算式。 */
+// 沒有設目標就沒有「達標幾天」可以數。寫 0 天會讓人以為每天都沒做到。
+function hitCell(label, days, logged, sub) {
+  if (!Number.isFinite(days)) return { label, big: '—', unit: '', sub: '沒有設目標', color: TK.ink };
+  return { label, big: String(days), unit: `/ ${logged} 天`, sub: sub || rate(days, logged), color: TK.ink };
+}
+
 function drawSummary(ctx, x, y, { profile, summary, tdee }) {
   card(ctx, x, y, INNER, H_SUM);
   const left = x + CARD_PAD;
@@ -220,12 +226,9 @@ function drawSummary(ctx, x, y, { profile, summary, tdee }) {
     { label: '平均脂肪', big: String(n0(s.avg.fat)), unit: 'g',
       sub: s.avg.sodium === null ? '' : `平均鈉 ${thou(s.avg.sodium)} mg`, color: TK.ink },
 
-    { label: '熱量在上限內', big: String(s.hit.kcal || 0), unit: `/ ${logged} 天`,
-      sub: rate(s.hit.kcal || 0, logged), color: TK.ink },
-    { label: '蛋白吃滿', big: String(s.hit.protein || 0), unit: `/ ${logged} 天`,
-      sub: rate(s.hit.protein || 0, logged), color: TK.ink },
-    { label: '碳水在區間', big: String(s.hit.carbIn || 0), unit: `/ ${logged} 天`,
-      sub: `低 ${s.hit.carbUnder || 0}　高 ${s.hit.carbOver || 0}`, color: TK.ink },
+    hitCell('熱量在上限內', s.hit.kcal, logged),
+    hitCell('蛋白吃滿', s.hit.protein, logged),
+    hitCell('碳水在區間', s.hit.carbIn, logged, `低 ${s.hit.carbUnder || 0}　高 ${s.hit.carbOver || 0}`),
     { label: '體重變化', big: weightBig, unit: wt ? 'kg' : '',
       sub: weightSub, color: wt && wt.deltaKg > 0 ? TK.alertInk : TK.accentInk },
   ];
@@ -421,7 +424,8 @@ function drawBars(ctx, plot, o) {
 function drawKcalChart(ctx, x, y, summary, todayDate) {
   const rows = (summary && summary.days) || [];
   const plot = chartFrame(ctx, x, y, INNER, '每 日 熱 量',
-    '虛線是當日上限（已把有氧消耗的一半加回去，所以每天不一樣）· 超出的那幾天是警示色');
+    rows.some((r) => r.ceiling.ceiling !== null)
+      ? '虛線是當日上限（已把有氧消耗的一半加回去，所以每天不一樣）· 超出的那幾天是警示色' : '沒有設目標');
   drawBars(ctx, plot, {
     dates: rows.map((r) => r.date),
     values: rows.map((r) => (r.logged ? r.totals.kcal : null)),
@@ -436,7 +440,7 @@ function drawKcalChart(ctx, x, y, summary, todayDate) {
 function drawProteinChart(ctx, x, y, profile, summary, todayDate) {
   const rows = (summary && summary.days) || [];
   const target = Number(profile && profile.proteinTargetG) || 0;
-  const plot = chartFrame(ctx, x, y, HALF, '每 日 蛋 白', '虛線是目標下限');
+  const plot = chartFrame(ctx, x, y, HALF, '每 日 蛋 白', target > 0 ? '虛線是目標下限' : '沒有設目標');
   drawBars(ctx, plot, {
     dates: rows.map((r) => r.date),
     values: rows.map((r) => (r.logged ? r.totals.protein : null)),
@@ -451,7 +455,8 @@ function drawProteinChart(ctx, x, y, profile, summary, todayDate) {
 /* ── 區三之二 · 每日碳水 ── */
 function drawCarbChart(ctx, x, y, summary, todayDate) {
   const rows = (summary && summary.days) || [];
-  const plot = chartFrame(ctx, x, y, HALF, '每 日 碳 水', '色塊是正常區間');
+  const plot = chartFrame(ctx, x, y, HALF, '每 日 碳 水',
+    rows.some((r) => r.macro.carb.lo !== null) ? '色塊是正常區間' : '沒有設目標');
   drawBars(ctx, plot, {
     dates: rows.map((r) => r.date),
     values: rows.map((r) => (r.logged ? r.totals.carb : null)),

@@ -1,6 +1,6 @@
 // Slim · 純函式營養與日期計算。不碰 DOM、不碰 store。契約 §3。
 
-import { MEAL_KEYS, CARB_PCT_LO, CARB_PCT_HI } from './schema.js';
+import { MEAL_KEYS } from './schema.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 
@@ -157,11 +157,17 @@ export function dayTotals(day) {
   return out;
 }
 
+// 有幾樣東西沒有填這一項（鈉、纖維、糖可以不填）。合計旁邊要講，不然會以為那就是全部。
+export function missingCount(items, key) {
+  return (Array.isArray(items) ? items : []).filter((it) => !Number.isFinite(it[key])).length;
+}
+export const dayItems = (day) => MEAL_KEYS.flatMap((k) => (day && day.meals && day.meals[k]) || []);
+
 // 有氧回補率。2026-12-22 Tess 裁決，取代 12-18 的「熱量全額加回、碳水只回補一半」。
 //
 // 為什麼只回補一半：
 //   ① 錶與器材報的是「總消耗」，裡面含你坐著不動本來也會燒的基礎代謝
-//      （以 BMR 1273 估算約每小時 53 kcal，一小時的運動約佔 11%）。
+//      （約每小時 50 到 80 kcal，一小時的運動約佔一成）。
 //   ② 腕式裝置本身普遍高估 20~40%，而這個數字是手打進來的（today.js 的有氧欄），
 //      來源就是那隻錶。全額加回一個已經灌水的數字＝灌兩次水。
 //   ③ 就算數字準確，全補也會讓運動對赤字的貢獻變成 0——流的汗只換到可以多吃。
@@ -174,10 +180,11 @@ export function dayTotals(day) {
 export const CARDIO_REFUND = 0.5;
 
 export function kcalCeiling(profile, day) {
-  const base = Number(profile.kcalTargetBase) || 0;
+  // 目標沒設就是 null，不是 0。回 0 的話，畫面會說「已超出上限」。
+  const base = Number(profile && profile.kcalTargetBase) || null;
   const cardio = day && Number.isFinite(day.cardioKcal) ? day.cardioKcal : 0;
   const refund = r2(cardio * CARDIO_REFUND);
-  return { base, cardio, refund, ceiling: r2(base + refund) };
+  return { base, cardio, refund, ceiling: base === null ? null : r2(base + refund) };
 }
 
 // 碳水與脂肪的額度。三軌的語意各不相同，別把它們想成同一種東西：
@@ -197,9 +204,20 @@ export function kcalCeiling(profile, day) {
 export function macroTargets(profile, day) {
   const p = profile || {};
   const { base, cardio, refund, ceiling } = kcalCeiling(p, day);
-  const pctLo = Number.isFinite(p.carbPctLo) ? p.carbPctLo : CARB_PCT_LO;
-  const pctHi = Number.isFinite(p.carbPctHi) ? p.carbPctHi : CARB_PCT_HI;
+  const pctLo = Number.isFinite(p.carbPctLo) ? p.carbPctLo : null;
+  const pctHi = Number.isFinite(p.carbPctHi) ? p.carbPctHi : null;
   const proteinKcal = r2((Number(p.proteinTargetG) || 0) * 4);
+
+  // 熱量、蛋白、碳水比例少一個，碳水與脂肪就推不出來。回 null，不拿 0 去算出一個假的區間。
+  if (ceiling === null || !proteinKcal || pctLo === null || pctHi === null) {
+    return {
+      carb: {
+        base, cardio, refund, ceiling, proteinKcal, pctLo, pctHi,
+        loKcal: null, hiKcal: null, lo: null, hi: null,
+      },
+      fat: { lo: null, hi: null, floor: Number.isFinite(p.fatFloorG) ? p.fatFloorG : null },
+    };
+  }
 
   const carbLoKcal = r2(ceiling * pctLo / 100);
   const carbHiKcal = r2(ceiling * pctHi / 100);
@@ -226,8 +244,9 @@ export function macroTargets(profile, day) {
   };
 }
 
-// 落在區間的哪一邊。'in'＝正常、'under'＝低於下界、'over'＝高於上界。
+// 落在區間的哪一邊。'in'＝正常、'under'＝低於下界、'over'＝高於上界、null＝沒有區間。
 export function bandSide(value, lo, hi) {
+  if (lo === null || hi === null) return null;
   const v = Number(value) || 0;
   if (v < lo) return 'under';
   if (v > hi) return 'over';
@@ -244,7 +263,9 @@ export function carbSharePct(totals) {
 }
 
 export function proteinGap(profile, totals) {
-  const gap = (Number(profile.proteinTargetG) || 0) - (Number(totals && totals.protein) || 0);
+  const target = Number(profile.proteinTargetG) || 0;
+  if (!target) return null;
+  const gap = target - (Number(totals && totals.protein) || 0);
   return gap > 0 ? r2(gap) : 0;
 }
 
@@ -379,6 +400,9 @@ export function periodSummary(profile, days, metrics) {
   const avg = (pick) => (n ? r2(sum(pick) / n) : 0);
 
   const protTarget = Number(profile && profile.proteinTargetG) || 0;
+  const kcalSet = !!(Number(profile && profile.kcalTargetBase) || 0);
+  const carbDays = (side) => (macroTargets(profile, null).carb.lo !== null
+    ? eaten.filter((r) => bandSide(r.totals.carb, r.macro.carb.lo, r.macro.carb.hi) === side).length : null);
   const sodiumDays = eaten.filter((r) => r.totals.sodium !== null);
 
   const totalKcal = sum((r) => r.totals.kcal);
@@ -399,15 +423,16 @@ export function periodSummary(profile, days, metrics) {
         ? r2(sodiumDays.reduce((a, r) => a + r.totals.sodium, 0) / sodiumDays.length)
         : null,
       waterMl: avg((r) => r.day.waterMl),
-      ceiling: avg((r) => r.ceiling.ceiling),
+      ceiling: kcalSet ? avg((r) => r.ceiling.ceiling) : null,
     },
     // 達標天數。分母一律是 loggedDays（沒吃的那天不算成功也不算失敗）。
     hit: {
-      kcal: eaten.filter((r) => r.totals.kcal <= r.ceiling.ceiling).length,
-      protein: protTarget > 0 ? eaten.filter((r) => r.totals.protein >= protTarget).length : 0,
-      carbIn: eaten.filter((r) => bandSide(r.totals.carb, r.macro.carb.lo, r.macro.carb.hi) === 'in').length,
-      carbUnder: eaten.filter((r) => bandSide(r.totals.carb, r.macro.carb.lo, r.macro.carb.hi) === 'under').length,
-      carbOver: eaten.filter((r) => bandSide(r.totals.carb, r.macro.carb.lo, r.macro.carb.hi) === 'over').length,
+      // 沒有設目標的那一項是 null，不是 0 天。
+      kcal: kcalSet ? eaten.filter((r) => r.totals.kcal <= r.ceiling.ceiling).length : null,
+      protein: protTarget > 0 ? eaten.filter((r) => r.totals.protein >= protTarget).length : null,
+      carbIn: carbDays('in'),
+      carbUnder: carbDays('under'),
+      carbOver: carbDays('over'),
     },
     // 整段期間的結構佔比：拿總碳水熱量除以總攝取熱量，不是「每天佔比再平均」——
     // 後者會讓吃得少的那天與吃得多的那天同權重，那不是這段期間真正的結構。

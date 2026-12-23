@@ -270,9 +270,8 @@ export default {
         // 標示上有什麼就讀什麼，這支提示詞不需要我這邊的任何上下文。
         st.prompt = buildFoodLabelPrompt();
       } else if (st.mode === 'photo') {
-        const { day, totals } = await loadDay(st.date);
         st.prompt = buildPhotoPrompt({
-          profile: ctx.profile, day, totals,
+          profile: ctx.profile,
           note: st.note, meal: st.meal, date: st.date,
           hasPhotos: st.photos.length > 0,
         });
@@ -533,14 +532,11 @@ export default {
         // 寫回「她問的那一天」，不是她後來切過去的那一天。
         meta: { kind: 'estimate', date: st.date, meal: st.meal },
         photos: st.photos,
-        prompt: async () => {
-          const { day, totals } = await loadDay(st.date);
-          return buildPhotoPrompt({
-            profile: ctx.profile, day, totals,
-            note: st.note, meal: st.meal, date: st.date,
-            hasPhotos: st.photos.length > 0,
-          });
-        },
+        prompt: async () => buildPhotoPrompt({
+          profile: ctx.profile,
+          note: st.note, meal: st.meal, date: st.date,
+          hasPhotos: st.photos.length > 0,
+        }),
         schema: mealEstimateResponseSchema,
       });
     }
