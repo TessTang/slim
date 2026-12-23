@@ -57,7 +57,10 @@ export default {
     let rareCount = 0;          // 收起來的有幾樣，給那顆展開鈕用
     let rareFrom = -1;          // hits 裡從第幾個開始是很少吃的（-1＝沒分段）
     let hits = rank(foods, query);
-    let highlight = hits.length ? 0 : -1;
+    // 高亮是給鍵盤用的游標：有打字才落在第一筆（按 Enter 就選它）。
+    // 沒打字、或用手指點的人不需要游標，不然第一筆沒選也一直有底色。
+    const firstHit = () => (String(query || '').trim() && hits.length ? 0 : -1);
+    let highlight = firstHit();
     // 一次可以選好幾樣（早餐＝優酪乳 95 ml ＋ 奇芽籽 10 g ＋ 藍莓 50 g）。
     // basket 的每一列各自有份量與單位，餐次與日期是整批一次決定。
     let basket = [];            // [{ foodId, food, amount, unit }]
@@ -99,7 +102,7 @@ export default {
     input.addEventListener('input', () => {
       query = input.value;
       hits = rank(foods, query);
-      highlight = hits.length ? 0 : -1;
+      highlight = firstHit();
       renderResults();
     });
 
@@ -108,7 +111,7 @@ export default {
         if (!hits.length) return;
         ev.preventDefault();
         const dir = ev.key === 'ArrowDown' ? 1 : -1;
-        highlight = (highlight + dir + hits.length) % hits.length;
+        highlight = highlight < 0 ? (dir > 0 ? 0 : hits.length - 1) : (highlight + dir + hits.length) % hits.length;
         renderResults();
         return;
       }
@@ -255,7 +258,7 @@ export default {
         // 名稱壓成一行一個字的直書（2026-12-08 實測 nameW=30px）。
         const row = E('div', {
           dataset: { testid: `hit-${i}`, foodname: f.name, picked: on ? '1' : '0' },
-          onclick: () => toggle(f),
+          onclick: () => { highlight = -1; toggle(f); },
           style: {
             padding: '11px 18px', borderBottom: `1px solid ${TK.lineFaint}`, cursor: 'pointer',
             background: lit || on ? TK.cardSunk : 'transparent',
@@ -857,7 +860,7 @@ export default {
           query = saved.name;
           input.value = saved.name;
           hits = rank(foods, query);
-          highlight = hits.length ? 0 : -1;
+          highlight = firstHit();
           renderNewFood();
           // 編輯過的東西如果正在這一餐裡，份量照它的新預設重新帶一次。
           if (isEdit && lineOf(fresh.id)) {
@@ -941,7 +944,7 @@ export default {
       mode = 'pick';
       editing = null;
       hits = rank(foods, query);
-      highlight = hits.length ? 0 : -1;
+      highlight = firstHit();
       renderNewFood();
       renderResults();
       renderDetail();
