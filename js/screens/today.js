@@ -984,8 +984,8 @@ export default {
           toast(noCeiling ? '有氧消耗已清掉' : '有氧消耗已清掉，今日上限回到基礎值', 'info');
           return;
         }
-        const v = Math.max(0, Number(raw));
-        if (!Number.isFinite(v)) { toast('有氧消耗要填數字', 'error'); return; }
+        const v = Number(raw);
+        if (!Number.isFinite(v) || v < 0) { toast('有氧消耗要填 0 以上的數字', 'alert'); return; }
         persist((d) => { d.cardioKcal = v; }).then(saved);
         toast(`有氧 ${n0(v)} kcal 已存${noCeiling ? '' : `，今日上限加回一半 ${n0(v * CARDIO_REFUND)}`}`, 'ok');
       };
@@ -997,7 +997,8 @@ export default {
         step: '10',
         placeholder: '0',
         value: cardioDraft !== null ? cardioDraft : cardio == null ? '' : String(cardio),
-        oninput: () => { cardioDraft = input.value.trim(); },
+        // 打了不是數字的，瀏覽器給的是空字串，記下來會變成「清掉」
+        oninput: () => { cardioDraft = input.validity.badInput ? null : input.value.trim(); },
         dataset: { testid: 'cardio-input' },
         'aria-label': '有氧消耗 kcal',
         onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); saveCardio(); } },
