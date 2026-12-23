@@ -229,6 +229,14 @@ export function openPanel(ctx) {
   const draft = {};
   for (const f of GOAL_FIELDS) draft[f.key] = String(profile[f.key] ?? '');
 
+  let profileUnread = !!ctx.profileUnread;
+  const reread = async () => {
+    profile = await store.strict.getProfile();
+    profileUnread = false;
+    for (const f of GOAL_FIELDS) draft[f.key] = String(profile[f.key] ?? '');
+    if (typeof ctx.onProfileSaved === 'function') ctx.onProfileSaved(profile);
+  };
+
   let pending = null;   // 待確認的匯入：{ data, counts }
   const root = el('div', { id: 'slim-panel', class: 'panel-root', role: 'dialog', 'aria-modal': 'true', 'aria-label': '資料與設定' });
 
@@ -380,9 +388,10 @@ export function openPanel(ctx) {
           onclick: async (ev) => {
             ev.target.disabled = true;
             try {
-              const done = await store.importAll(pending.data);
+              const done = await store.strict.importAll(pending.data);
               pending = null;
-              profile = await store.getProfile();
+              profile = await store.strict.getProfile();
+                profileUnread = false;
               for (const f of GOAL_FIELDS) draft[f.key] = String(profile[f.key] ?? '');
               toast(`已寫入食物 ${done.foods} 筆、${done.days} 天、量測 ${done.metrics} 筆`, 'info');
               if (typeof ctx.onImported === 'function') ctx.onImported(profile);
@@ -461,9 +470,10 @@ export function openPanel(ctx) {
             onclick: async (ev) => {
               ev.target.disabled = true;
               try {
-                const done = await store.importAll(uploadPending.dump);
+                const done = await store.strict.importAll(uploadPending.dump);
                 uploadPending = null;
-                profile = await store.getProfile();
+                profile = await store.strict.getProfile();
+                profileUnread = false;
                 for (const f of GOAL_FIELDS) draft[f.key] = String(profile[f.key] ?? '');
                 toast(`已上傳食物 ${done.foods} 筆、${done.days} 天、量測 ${done.metrics} 筆`, 'info');
                 if (typeof ctx.onImported === 'function') ctx.onImported(profile);
@@ -482,6 +492,10 @@ export function openPanel(ctx) {
 
   // 三顆匯出鈕共用。讀不到就不產生檔案：一份空的備份檔比沒有備份更糟。
   async function exportWith(btn, make) {
+    if (store.mode === 'local' && store.user) {
+      toast('沒有匯出。現在讀不到你的雲端資料，這時候匯出的檔案會是不完整的。', 'alert');
+      return;
+    }
     btn.disabled = true;
     try {
       const dump = await store.strict.exportAll();
@@ -519,6 +533,24 @@ export function openPanel(ctx) {
   }
 
   function goalsSection() {
+    if (profileUnread) {
+      return sec('目標設定',
+        '目前讀不到你的目標，所以先不能改，免得把原本的蓋掉。',
+        el('div', { class: 'panel-btns' },
+          el('button', {
+            type: 'button', class: 'btn', dataset: { testid: 'goal-retry' },
+            onclick: async (ev) => {
+              ev.target.disabled = true;
+              try {
+                await reread();
+                render();
+              } catch (err) {
+                ev.target.disabled = false;
+                toast(`還是讀不到。${(err && err.message) || err}`, 'alert');
+              }
+            },
+          }, '再讀一次')));
+    }
     const rows = GOAL_FIELDS.map((f) => el('div', { class: 'panel-field' },
       el('label', { for: `panel-${f.key}` }, f.label),
       el('span', { class: 'panel-input' },
@@ -549,7 +581,7 @@ export function openPanel(ctx) {
             if (!parsed.ok) { toast(parsed.errors[0], 'alert'); return; }
             ev.target.disabled = true;
             try {
-              profile = await store.setProfile(parsed.patch);
+              profile = await store.strict.setProfile(parsed.patch);
               toast('目標已更新', 'info');
               if (typeof ctx.onProfileSaved === 'function') ctx.onProfileSaved(profile);
             } catch (err) {

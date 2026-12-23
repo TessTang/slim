@@ -429,7 +429,13 @@ export default {
         toast(err.message || '份量不對，沒有存成預設', 'error');
         return;
       }
-      const saved = await ctx.store.upsertFood({ ...line.food, ...patch });
+      let saved;
+      try {
+        saved = await ctx.store.strict.upsertFood({ ...line.food, ...patch });
+      } catch (err) {
+        toast(`沒有存成預設，請再試一次。${(err && err.message) || err}`, 'alert');
+        return;
+      }
       foods = await ctx.store.listFoods();
       if (!alive) return;
       line.food = foods.find((f) => f.id === saved.id) || saved;
@@ -817,7 +823,13 @@ export default {
             return;
           }
 
-          const saved = await ctx.store.upsertFood(patch);
+          let saved;
+          try {
+            saved = await ctx.store.strict.upsertFood(patch);
+          } catch (err) {
+            errEl.textContent = `這次沒有存，填的內容還在，請再試一次。${(err && err.message) || err}`;
+            return;
+          }
           foods = await ctx.store.listFoods();
           if (!alive) return;
           const fresh = foods.find((f) => f.id === saved.id) || saved;

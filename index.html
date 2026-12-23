@@ -169,8 +169,10 @@ function openDataPanel() {
   openPanel({
     store: app.store,
     profile: app.profile,
+    profileUnread: !!app.profileUnread,
     onProfileSaved: (profile) => {
       app.profile = profile;
+      app.profileUnread = false;
       renderChrome();
       mountScreen();
     },
@@ -336,9 +338,10 @@ window.addEventListener('hashchange', () => {
   }
 
   try {
-    app.profile = await app.store.getProfile();
+    app.profile = await app.store.strict.getProfile();
   } catch (err) {
     app.profile = { ...DEFAULT_PROFILE };
+    app.profileUnread = true;   // 設定面板看到這個就不給存，免得用預設值蓋掉目標
   }
 
   // 登入閘門。沒登入就停在這裡，底下的畫面一個都不掛。
