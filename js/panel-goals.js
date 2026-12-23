@@ -11,7 +11,7 @@ import { macroTargets, addDays } from './nutrition.js';
 import { bodyFrom } from './machines.js';
 import { saveProfile } from './snapshot.js';
 import {
-  GOALS, ACTIVITY, PACE, CONDITIONS, PROTEIN_PER_KG, recommend, checkTargets, isMinor, missingAnswers, cutBlock, ageOf,
+  GOALS, ACTIVITY, PACE, CONDITIONS, PROTEIN_PER_KG, recommend, checkTargets, missingAnswers, cutBlock, ageOf,
   proteinWeight, goalWeightOf, weightForBodyFat, planForDate, weeksFor, basisOf, recheckReason, carbBand,
 } from './targets.js';
 
@@ -83,7 +83,6 @@ export function screenImport(incoming, current, metrics, today) {
   const out = { ...incoming };
   const dropped = [];
   for (const k of CONSENT_KEYS) delete out[k];   // 同意是這個帳號自己按的，不從檔案帶進來
-  if (out.birthYm && isMinor({ birthYm: out.birthYm }, today)) { delete out.birthYm; dropped.push('未滿 18 歲不能使用這個 App，出生年月沒有匯入'); }
   // 一次只拿掉一欄再重新檢查：熱量 300 會讓蛋白質看起來也超標，但蛋白質本身沒有錯。
   for (;;) {
     const merged = { ...current, ...out };

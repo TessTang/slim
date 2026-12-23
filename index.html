@@ -81,7 +81,6 @@ import { canUse, refreshAccess } from './js/access.js';
 import { signOutSafely, openDelete, consentList, embeddedIn } from './js/account.js';
 import { needsConsent, consentPatch } from './js/consent.js';
 import { needsOnboard, openOnboard } from './js/onboard.js';
-import { isMinor } from './js/targets.js';
 import { bodyFrom } from './js/machines.js';
 
 const SCREENS = [
@@ -494,12 +493,6 @@ window.addEventListener('hashchange', () => {
   if (app.store.configured && !app.store.user) {
     showGate();
     window.slim = app;
-    return;
-  }
-
-  if (uid && isMinor(app.profile, today())) {
-    stopCard('未滿 18 歲不能使用', el('p', { class: 'gate-p' }, '你填的出生年月未滿 18 歲。填錯的話，可以刪除帳號後重新開始。'),
-      el('div', { class: 'gate-more' }, leaveButton('登出'), deleteButton()));
     return;
   }
 

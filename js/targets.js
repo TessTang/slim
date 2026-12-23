@@ -41,11 +41,8 @@ export function ageOf(profile, today) {
   return y - Number(m[1]) - (mo < Number(m[2]) ? 1 : 0);
 }
 
-// 未滿 18 歲不能用。只知道出生年月，所以滿 18 的那個月還不能確定，下個月才算。
-export function isMinor(profile, today) {
-  const age = ageOf(profile, today);
-  return age !== null && (age < 18 || (age === 18 && String(profile.birthYm).slice(5) === String(today).slice(5, 7)));
-}
+// 未滿 18 歲可以用，但這裡的公式和建議量都是給成人的，所以不自動給數字，也不提供減脂。
+export const isMinor = (age) => isNum(age) && age < 18;
 
 export const bmiOf = (weightKg, heightCm) => (pos(weightKg) && pos(heightCm)
   ? weightKg / (heightCm / 100) ** 2 : null);
@@ -104,6 +101,7 @@ export const weeksFor = (kg, deficit) => (kg > 0 && deficit > 0
 export function cutBlock(profile, body, age) {
   const bmi = bmiOf(body && body.weightKg, profile && profile.heightCm);
   if (has(profile, 'pregnant') || has(profile, 'lactating')) return '懷孕或哺乳期間不提供減脂目標，請用醫師或營養師給的數字。';
+  if (isMinor(age)) return '未滿 18 歲不提供減脂目標，請先問醫師或營養師。';
   if (has(profile, 'eatingDisorder')) return '這個狀況不提供減脂目標，先以維持為主。';
   if (has(profile, 'diabetes')) return '有糖尿病或使用降血糖藥，減脂目標請先問醫師。這裡先給維持的數字。';
   if (bmi !== null && bmi < HPA.bmiLo) return '你的 BMI 低於 18.5，不提供減脂目標。';
@@ -132,18 +130,18 @@ export function recommend(profile, body, today) {
   if (!pos(b.weightKg)) missing.push('體重');
   if (missing.length) return { ok: false, missing };
   const age = ageOf(p, today);
-  if (isMinor(p, today)) return { ok: false, missing: [], minor: true };
 
   const bmr = bmrOf(p, b, today);
   const tdee = to10(bmr.kcal * ACTIVITY[p.activity].factor);
   // 800 是手動輸入也不能低於的數字，建議值不可以比它低（很高齡又很瘦小的人會算到 800 以下）。
   const floor = Math.max(800, Math.min(up10(Math.max(bmr.kcal, HPA.kcalMin)), tdee));
-  const noAuto = has(p, 'pregnant') || has(p, 'lactating');
+  const noAuto = has(p, 'pregnant') || has(p, 'lactating') || isMinor(age);
   const block = cutBlock(p, b, age);
   const notes = [];
+  if (isMinor(age)) notes.push('未滿 18 歲還在成長，成人的公式不適用，所以不自動給數字。可以先記錄，或填醫師、營養師給的數字。');
 
   let goal = p.goal;
-  if (goal === 'cut' && block) { goal = 'keep'; notes.push(block); }
+  if (goal === 'cut' && block) { goal = 'keep'; if (!isMinor(age)) notes.push(block); }
   if (goal === 'gain' && !p.resistance) {
     goal = 'keep';
     notes.push('沒有重量訓練時多吃，增加的多半是脂肪，所以先給維持的數字。開始重訓之後可以再改。');
@@ -371,7 +369,7 @@ export function safetyReason(profile, body, today) {
   if (!was) return null;
   const now = basisOf(profile, body, today);
   if (was.conditions !== now.conditions) return '你的健康狀況改了，建議重新看一次目標。';
-  if (profile.goal === 'cut' && now.block && !was.block) return `${cutBlock(profile, body, null)}建議重新看一次目標。`;
+  if (profile.goal === 'cut' && now.block && !was.block) return `${cutBlock(profile, body, ageOf(profile, today))}建議重新看一次目標。`;
   return null;
 }
 

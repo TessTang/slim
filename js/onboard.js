@@ -55,7 +55,7 @@ export function resultRows(rec, profile, targets) {
   } else if (rec.goal === 'gain') how = `${tdee}，多吃 10%`;
   if (edited && isNum(t.kcalTargetBase)) how = `${tdee}，這是你自己填的數字`;
 
-  rows.push({ id: 'kcal', key: 'kcalTargetBase', label: '熱量', unit: 'kcal', value: t.kcalTargetBase, how: isNum(t.kcalTargetBase) ? how : '懷孕或哺乳期間請填醫師或營養師給的數字，也可以先留空' });
+  rows.push({ id: 'kcal', key: 'kcalTargetBase', label: '熱量', unit: 'kcal', value: t.kcalTargetBase, how: isNum(t.kcalTargetBase) ? how : isMinor(rec.age) ? '未滿 18 歲請填醫師或營養師給的數字，也可以先留空' : '懷孕或哺乳期間請填醫師或營養師給的數字，也可以先留空' });
   const range = rec.floor < rec.tdee ? `可以調整的範圍是 ${n0(rec.floor)}–${n0(rec.tdee)}` : '不要再少吃了';
   rows.push({
     id: 'floor', key: 'kcalFloor', label: '最低不要低於', unit: 'kcal', value: t.kcalFloor,
@@ -79,7 +79,7 @@ export function resultRows(rec, profile, targets) {
   rows.push({ id: 'fat', label: '脂肪', unit: 'g', value: m.fat.lo, hi: m.fat.hi, how: '扣掉蛋白質和碳水之後剩下的' });
   rows.push({
     id: 'water', key: 'waterTargetMl', label: '喝水', unit: 'ml', value: t.waterTargetMl,
-    how: !isNum(rec.targets.waterTargetMl) ? '請依醫囑，也可以先留空'
+    how: !isNum(rec.targets.waterTargetMl) ? (isMinor(rec.age) ? '可以自己填，也可以先留空' : '請依醫囑，也可以先留空')
       : `體重 × 30 ml（常用估算）${rec.targets.waterTargetMl < 1500 ? '。國健署建議白開水每天 1,500 ml 以上' : ''}`,
   });
   return rows;
@@ -148,7 +148,6 @@ export function openOnboard(opts) {
     if (!(Number.isInteger(y) && y >= 1900 && y <= Number(today.slice(0, 4)) && Number.isInteger(m) && m >= 1 && m <= 12)) return '請填出生的西元年與月，例如 1996 和 3。';
     const ym = { birthYm: answers().birthYm };
     if (ageOf(ym, today) < 0) return '出生年月不能在未來。';
-    if (isMinor(ym, today)) return '未滿 18 歲不能使用這個 App。';
     const h = Number(a.heightCm);
     if (!(h >= 100 && h <= 230)) return '身高要在 100 到 230 cm 之間。';
     if (!askBody) return '';

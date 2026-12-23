@@ -3,7 +3,7 @@
 import { machineName, primaryOf, sourcesOf, bodyFrom } from './machines.js';
 import { cutBlock } from './targets.js';
 import { PARTS, usedParts, girthOf } from './girths.js';
-import { MEALS, foodIdentityKey } from './schema.js';
+import { MEALS, foodIdentityKey, nowIso } from './schema.js';
 import { foodFromPortion } from './nutrition.js';
 import { rangeOf, personAge } from './ranges.js';
 
@@ -139,7 +139,7 @@ const ESTIMATE_LEAN = {
 
 // 健康狀況不送出去，但不提供減脂的人（懷孕、病史、過瘦…）不該收到減脂導向的說法。
 // 沒有量測可以看的時候，用存目標當時的體重判斷。
-const noCut = (p, body) => !!cutBlock(p, body || (p && p.targetsBasis), null);
+const noCut = (p, body) => !!cutBlock(p, body || (p && p.targetsBasis), personAge(p, nowIso().slice(0, 10)));
 function effectiveGoal(profile, body) {
   const p = profile || {};
   if (Array.isArray(p.conditions) && p.conditions.includes('eatingDisorder')) return 'keep';
