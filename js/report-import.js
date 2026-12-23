@@ -33,12 +33,13 @@ export function reportImport(ctx, { source: first, onClose, onSaved }) {
   const tall = { minHeight: '44px' };
 
   // 換日期或換機器都要重讀：不知道原本有沒有紀錄就不能存，免得蓋掉。
-  async function readOld() {
+  // paint：換日期時只更新提示。日期是一段一段打的，打到一半把那一格換掉會存成別的日期。
+  async function readOld(paint = render) {
     const mine = ++seq;
     old = null; prev = null; asking = false; loadError = '';
-    if (!draft || checkReport(draft, { today }).errors.date) { loading = false; render(); return; }
+    if (!draft || checkReport(draft, { today }).errors.date) { loading = false; paint(); return; }
     loading = true;
-    render();
+    paint();
     const [date, id] = [draft.date, source];
     try {
       const [got, list] = [await store.strict.getMetrics(date, [id]), await store.strict.listMetrics('2000-01-01', date)];
@@ -50,7 +51,7 @@ export function reportImport(ctx, { source: first, onClose, onSaved }) {
       loadError = String((err && err.message) || err);
     }
     loading = false;
-    render();
+    paint();
   }
 
   async function save() {
@@ -120,7 +121,7 @@ export function reportImport(ctx, { source: first, onClose, onSaved }) {
             id: `report-${f.key}`, type: 'number', step: 'any', inputmode: 'decimal', placeholder: '沒有',
             value: draft.values[f.key] == null ? '' : String(draft.values[f.key]), disabled: busy,
             oninput: (e) => { const t = e.target.value.trim(); draft.values[f.key] = t === '' ? null : Number(t); asking = false; refresh(); },
-            style: sunkInput({ width: '104px', fontFamily: MONO, fontSize: '15px', textAlign: 'right', padding: '8px 10px' }),
+            style: sunkInput({ ...tall, width: '104px', fontFamily: MONO, fontSize: '15px', textAlign: 'right', padding: '8px 10px' }),
           }),
           E('span', { style: { fontSize: '13px', color: TK.ink62, width: '34px' } }, f.unit))),
       errEl);
@@ -143,10 +144,19 @@ export function reportImport(ctx, { source: first, onClose, onSaved }) {
     const existsEl = E('p', { dataset: { testid: 'report-exists' }, style: small({ color: TK.ink }) });
     const saveBtn = E('button', { type: 'button', dataset: { testid: 'report-save' }, style: solidBtn(tall), onclick: save });
     const dateError = checkReport(draft, { today }).errors.date;
+    const dateEl = E('p', { role: 'alert', dataset: { testid: 'report-date-error' }, style: red() });
+    const loadEl = E('div', { role: 'alert' });
 
     refresh = () => {
       const { errors, warnings } = checkReport(draft, { today, prev });
       rows.forEach((r) => r.paint(errors));
+      dateEl.style.display = errors.date ? '' : 'none';
+      dateEl.textContent = errors.date || '';
+      clear(loadEl);
+      if (loadError) {
+        loadEl.append(E('p', { style: red() }, `讀不到這一天原本的紀錄，所以先不能存。${loadError}`),
+          E('button', { type: 'button', style: ghostBtn({ ...tall, marginTop: '8px' }), onclick: () => readOld(refresh) }, '再讀一次'));
+      }
       const notes = draft.notes.concat(warnings);
       clear(warnEl);
       warnEl.style.display = notes.length ? '' : 'none';
@@ -167,13 +177,12 @@ export function reportImport(ctx, { source: first, onClose, onSaved }) {
         E('label', { for: 'report-date', style: { fontSize: '14px' } }, '日期'),
         E('input', {
           id: 'report-date', type: 'date', max: today, value: dateError ? '' : draft.date, disabled: busy,
-          onchange: (e) => { draft.date = e.target.value; readOld(); },
-          style: sunkInput({ fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
+          onchange: (e) => { draft.date = e.target.value; readOld(() => refresh()); },
+          style: sunkInput({ ...tall, fontFamily: SANS, fontSize: '14px', padding: '7px 10px' }),
         })),
-      dateError ? E('p', { role: 'alert', dataset: { testid: 'report-date-error' }, style: red() }, dateError) : null,
+      dateEl,
       ...rows.map((r) => r.node),
-      loadError ? E('div', { role: 'alert' }, E('p', { style: red() }, `讀不到這一天原本的紀錄，所以先不能存。${loadError}`),
-        E('button', { type: 'button', style: ghostBtn({ ...tall, marginTop: '8px' }), onclick: () => readOld() }, '再讀一次')) : null,
+      loadEl,
       existsEl,
       E('div', { style: { display: 'flex', gap: '10px', marginTop: '14px' } },
         E('button', { type: 'button', disabled: busy, dataset: { testid: 'report-back' }, style: ghostBtn(tall), onclick: () => { seq += 1; loading = false; draft = null; asking = false; render(); } }, '重貼'),
@@ -186,7 +195,7 @@ export function reportImport(ctx, { source: first, onClose, onSaved }) {
     clear(host);
     const pick = E('select', {
       id: 'report-src', disabled: busy, onchange: (e) => { source = e.target.value; readOld(); },
-      style: sunkInput({ fontFamily: SANS, fontSize: '14px', padding: '7px 10px', maxWidth: '200px' }),
+      style: sunkInput({ ...tall, fontFamily: SANS, fontSize: '14px', padding: '7px 10px', maxWidth: '200px' }),
     }, ...machinesOf(profile).map((m) => E('option', { value: m.id }, m.name)));
     pick.value = source;
     host.append(...[
