@@ -183,6 +183,7 @@ export default {
       formDate: ctx.date,
       draft: {},
       draftError: '',
+      draftLoading: false,
       existing: null,
       metrics: [],
     };
@@ -201,14 +202,26 @@ export default {
     }
 
     // 讀不到那天的紀錄就不給存：表單會是空白的，存下去等於用空白蓋掉原本那一筆。
+    // 換日期或機器時要等新的那一筆讀回來。讀取期間鎖住存檔鈕，而且只認最後一次的結果，
+    // 否則甲日的數字與備註會被存到乙日去。
+    let draftSeq = 0;
     async function loadDraft() {
+      const seq = ++draftSeq;
       let got = null;
+      let failed = '';
       state.draftError = '';
+      state.draftLoading = true;
+      state.draft = {};
+      state.existing = null;
+      render();
       try {
         got = await ctx.store.strict.getMetrics(state.formDate);
       } catch (err) {
-        state.draftError = String((err && err.message) || err);
+        failed = String((err && err.message) || err);
       }
+      if (seq !== draftSeq) return;
+      state.draftError = failed;
+      state.draftLoading = false;
       const existing = got ? got[state.formSource] : null;
       const draft = {};
       const fields = (state.formSource === 'gym' ? GYM_FIELDS : HOME_FIELDS).concat(GIRTH_FIELDS);
@@ -407,7 +420,7 @@ export default {
           E('button', {
             type: 'button',
             dataset: { save: '1' },
-            disabled: !!state.draftError,
+            disabled: !!state.draftError || state.draftLoading,
             onclick: async (e) => {
               e.target.disabled = true;
               try {
@@ -425,7 +438,7 @@ export default {
               toast('已存入 ' + SOURCES[state.formSource] + ' ' + state.formDate, 'ok');
             },
             style: solidBtn(),
-          }, '存檔')));
+          }, state.draftLoading ? '讀取中' : '存檔')));
     }
 
     function verdictText(metric) {
