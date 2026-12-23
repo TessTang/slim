@@ -78,7 +78,7 @@ function nz(v) {
 // 規則有十幾條（信封、範圍、錯誤示範），複製一份出去兩邊遲早漂移，而漂移的症狀
 // 是某一條路上的 AI 開始回我的程式擋不掉的形狀。hasPhotos 為假時有三處會變成假話：
 // 「照片裡的菜色」、結尾的「請完全依照片判斷」、還有畫面上那段隱私說明（在 ai.js）。
-export function buildPhotoPrompt({ profile, note, meal, date, hasPhotos = true }) {
+export function buildPhotoPrompt({ profile, body, note, meal, date, hasPhotos = true }) {
 
   const mealKey = MEAL_KEYS.includes(meal) ? meal : MEAL_KEYS[0];
   // 日期只有兩個來源：畫面上選的，或今天。以前還會退到「最後一次量測的日期」，
@@ -120,7 +120,7 @@ export function buildPhotoPrompt({ profile, note, meal, date, hasPhotos = true }
     '食物的欄位直接放在最外層、沒有信封，就是錯的。食物一定要放在 `items` 陣列裡。',
     '',
     '## 估算時請注意',
-    `- ${ESTIMATE_LEAN[effectiveGoal(profile)]}`,
+    `- ${ESTIMATE_LEAN[effectiveGoal(profile, body && body.weightKg ? body : null)]}`,
     '',
     hasPhotos ? '## 我的補充說明' : '## 我吃了什麼',
     hasPhotos

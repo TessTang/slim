@@ -9,8 +9,9 @@
 import { reportNeedsConsent, reportConsentPatch } from '../consent.js';
 import { askReportConsent } from '../account.js';
 import { MEALS } from '../schema.js';
+import { bodyFrom } from '../machines.js';
 import { el, clear, toast } from '../ui.js';
-import { dayTotals, addDays, measuredTdee, kcalCeiling, periodSummary } from '../nutrition.js';
+import { dayTotals, addDays, todayKey, measuredTdee, kcalCeiling, periodSummary } from '../nutrition.js';
 import { profileOn, stampTargets } from '../snapshot.js';
 import { renderDailyReport, ensureReportFont } from '../report-image.js';
 import { renderPeriodReport, ensurePeriodFont } from '../period-image.js';
@@ -272,13 +273,16 @@ export default {
     // 生理期是敏感資料：開了標記才有，而且每次都可以選擇不帶。
     const withPeriod = () => !!ctx.profile.trackPeriod && st.withPeriod;
 
+    // 只用來判斷適不適合減脂的說法，體重本身不寫進提示詞。
+    const bodyNow = async () => bodyFrom(await ctx.store.listMetrics('2000-01-01', todayKey(ctx.profile, new Date())), ctx.profile);
+
     async function generate() {
       if (st.tab === 'label') {
         // 標示上有什麼就讀什麼，這支提示詞不需要我這邊的任何上下文。
         st.prompt = buildFoodLabelPrompt();
       } else if (st.mode === 'photo') {
         st.prompt = buildPhotoPrompt({
-          profile: ctx.profile,
+          profile: ctx.profile, body: await bodyNow(),
           note: st.note, meal: st.meal, date: st.date,
           hasPhotos: st.photos.length > 0,
         });
@@ -541,7 +545,7 @@ export default {
         meta: { kind: 'estimate', date: st.date, meal: st.meal },
         photos: st.photos,
         prompt: async () => buildPhotoPrompt({
-          profile: ctx.profile,
+          profile: ctx.profile, body: await bodyNow(),
           note: st.note, meal: st.meal, date: st.date,
           hasPhotos: st.photos.length > 0,
         }),
@@ -1080,7 +1084,7 @@ export default {
         if (ctx.profile.trackPeriod) {
           const box = on(el('input', { type: 'checkbox', id: 'ai-with-period' }), 'change', (e) => { st.withPeriod = e.target.checked; });
           box.checked = st.withPeriod;
-          pad.appendChild(el('label', { class: 'check-row' }, box, el('span', {}, '把標記為生理期的日子也交給 AI，讓它判斷體重波動。不想給就取消勾選。')));
+          pad.appendChild(el('label', { class: 'check-row', style: { minHeight: '44px' } }, box, el('span', {}, '把標記為生理期的日子也交給 AI，讓它判斷體重波動。不想給就取消勾選。')));
         }
         pad.appendChild(el('div', { class: 'ai-note' },
           '報告模式的回覆是給你讀的文字，不會寫進資料庫。只有「照片估熱量」的 JSON 回覆會進下面的差異預覽。'));
