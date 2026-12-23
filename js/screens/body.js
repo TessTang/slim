@@ -182,6 +182,7 @@ export default {
       formSource: 'gym',
       formDate: ctx.date,
       draft: {},
+      draftError: '',
       metrics: [],
     };
 
@@ -198,8 +199,15 @@ export default {
       return s.length ? s[s.length - 1] : null;
     }
 
+    // 讀不到那天的紀錄就不給存：表單會是空白的，存下去等於用空白蓋掉原本那一筆。
     async function loadDraft() {
-      const got = await ctx.store.getMetrics(state.formDate);
+      let got = null;
+      state.draftError = '';
+      try {
+        got = await ctx.store.strict.getMetrics(state.formDate);
+      } catch (err) {
+        state.draftError = String((err && err.message) || err);
+      }
       const existing = got ? got[state.formSource] : null;
       const draft = {};
       const fields = (state.formSource === 'gym' ? GYM_FIELDS : HOME_FIELDS).concat(GIRTH_FIELDS);
@@ -379,13 +387,32 @@ export default {
         ...fields.map(field),
         E('p', { style: { fontSize: '13px', lineHeight: '1.7', color: TK.ink70, margin: '10px 0 0' } },
           '留白的欄位不會寫入（存成 null），不會變成 0。日期可以往前選，補記過去的量測。'),
+        state.draftError
+          ? E('div', {
+            role: 'alert', dataset: { draftError: '1' },
+            style: { fontSize: '14px', lineHeight: '1.7', color: TK.alertInk, marginTop: '10px' },
+          },
+            '讀不到 ' + state.formDate + ' 原本的紀錄，所以先不能存，免得把它蓋掉。' + state.draftError,
+            E('button', {
+              type: 'button', dataset: { draftRetry: '1' },
+              onclick: async () => { await loadDraft(); render(); },
+              style: ghostBtn({ marginTop: '8px' }),
+            }, '再讀一次'))
+          : null,
         E('div', { style: { marginTop: '16px' } },
           E('button', {
             type: 'button',
             dataset: { save: '1' },
+            disabled: !!state.draftError,
             onclick: async (e) => {
               e.target.disabled = true;
-              await ctx.store.setMetric(parseDraft());
+              try {
+                await ctx.store.strict.setMetric(parseDraft());
+              } catch (err) {
+                e.target.disabled = false;
+                toast('這次沒有存，填的數字還在，請再試一次。' + ((err && err.message) || err), 'alert');
+                return;
+              }
               state.formOpen = false;
               state.source = state.formSource;
               setViewPref('body.source', state.formSource);

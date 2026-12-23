@@ -57,11 +57,32 @@ export default {
       if (box) box.scrollTop = keep;
     }
 
-    async function persist(mutate) {
-      mutate(day);
-      day.updatedAt = new Date().toISOString();
-      day = await ctx.store.setDay(ctx.date, day);
+    // 讀新的那一份再改：畫面上這份可能是「讀取失敗時的空白」，直接存回去會蓋掉整天。
+    // 讀不到或存不進去就停在這裡，她按過的東西沒有改到任何資料，可以再按一次。
+    // 排成一列：連按兩下「+250」如果同時各讀一次，後寫的會蓋掉先寫的。
+    let saving = Promise.resolve();
+    function persist(mutate) {
+      saving = saving.then(() => persistOne(mutate));
+      return saving;
+    }
+
+    async function persistOne(mutate) {
+      try {
+        const fresh = await ctx.store.strict.getDay(ctx.date);
+        mutate(fresh);
+        fresh.updatedAt = new Date().toISOString();
+        day = await ctx.store.strict.setDay(ctx.date, fresh);
+      } catch (err) {
+        notSaved(err);
+        render();
+        return false;
+      }
       render();
+      return true;
+    }
+
+    function notSaved(err) {
+      toast(`這次沒有存，請再試一次。${(err && err.message) || err}`, 'alert');
     }
 
     function build() {
@@ -550,8 +571,8 @@ export default {
     async function removeItem(mealKey, itemId) {
       const list = day.meals[mealKey] || [];
       const hit = list.find((x) => x.id === itemId);
-      await persist((d) => { d.meals[mealKey] = (d.meals[mealKey] || []).filter((x) => x.id !== itemId); });
-      toast(`已刪除 ${hit ? hit.name : '一筆'}`, 'info');
+      const ok = await persist((d) => { d.meals[mealKey] = (d.meals[mealKey] || []).filter((x) => x.id !== itemId); });
+      if (ok) toast(`已刪除 ${hit ? hit.name : '一筆'}`, 'info');
     }
 
     // ---------- 吃一樣的 ----------
@@ -566,10 +587,15 @@ export default {
       const copy = copyDayItem(item);
 
       // 讀新的那一份再寫：她可能在別的分頁加過東西，拿記憶體裡的 day 會蓋掉。
-      const fresh = await ctx.store.getDay(target);
-      fresh.meals[targetMeal] = (fresh.meals[targetMeal] || []).concat([copy]);
-      fresh.updatedAt = new Date().toISOString();
-      await ctx.store.setDay(target, fresh);
+      try {
+        const fresh = await ctx.store.strict.getDay(target);
+        fresh.meals[targetMeal] = (fresh.meals[targetMeal] || []).concat([copy]);
+        fresh.updatedAt = new Date().toISOString();
+        await ctx.store.strict.setDay(target, fresh);
+      } catch (err) {
+        notSaved(err);
+        return;
+      }
 
       // 食物庫裡那一筆要記一次：分層（常吃／很少吃）就是靠 useCount 與
       // lastUsedAt（契約 §2.5）。這次就好的東西不在庫裡，bumpFoodUse 會找不到。
@@ -600,12 +626,17 @@ export default {
         return;
       }
       // 讀新的：撞名的依據必須是按下去當下的食物庫，不是開表單當時的快照。
-      const fresh = await ctx.store.listFoods();
-      if (fresh.some((f) => foodIdentityKey(f) === foodIdentityKey(food))) {
-        toast(`食物庫裡已經有「${food.name}」了，這次沒有動它。要改就去食物庫自己改。`, 'error');
+      try {
+        const fresh = await ctx.store.strict.listFoods();
+        if (fresh.some((f) => foodIdentityKey(f) === foodIdentityKey(food))) {
+          toast(`食物庫裡已經有「${food.name}」了，這次沒有動它。要改就去食物庫自己改。`, 'error');
+          return;
+        }
+        await ctx.store.strict.upsertFood(food);
+      } catch (err) {
+        notSaved(err);
         return;
       }
-      await ctx.store.upsertFood(food);
       foods = await ctx.store.listFoods();
       editing = null;
       editBasis = null;
@@ -666,7 +697,7 @@ export default {
         onclick: async () => {
           const r = scaled(next);
           if (!r || !(next > 0)) { toast('份量要大於 0', 'error'); return; }
-          await persist((d) => {
+          const ok = await persist((d) => {
             const list = d.meals[mealKey] || [];
             const i = list.findIndex((x) => x.id === item.id);
             if (i < 0) return;
@@ -674,6 +705,7 @@ export default {
               amount: next, kcal: r.kcal, protein: r.protein, fat: r.fat, carb: r.carb, sodium: r.sodium,
             });
           });
+          if (!ok) return;
           editing = null;
           render();
           toast('已改份量', 'info');

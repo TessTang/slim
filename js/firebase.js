@@ -172,6 +172,34 @@ export async function createFirestoreStore(handle) {
   });
   const F = sdk.firestore;
 
+  // 離線時 getDocs 不會拋錯：快取裡沒有就回一個空清單，長得跟「真的一筆都沒有」一樣。
+  // 拿它去決定「要不要種起始食物」或「有沒有同名食物」會寫壞資料，所以當成讀取失敗。
+  const notFromEmptyCache = (snap) => {
+    if (snap.empty && snap.metadata && snap.metadata.fromCache) {
+      const err = new Error('離線中，而且這台裝置沒有快取');
+      err.code = 'unavailable';
+      throw err;
+    }
+    return snap;
+  };
+
+  // setDoc／deleteDoc 的 promise 要等伺服器回覆才會完成，離線時永遠不會。
+  // 但寫入當下就已經進了本機快取、連線後會自動送出，所以離線時不必等。
+  // 太晚才失敗的（例如連線後被規則擋下）還是要講，不然那一筆會無聲消失。
+  const ACK_WAIT_MS = 4000;
+  const written = (promise) => {
+    let left = false;
+    const offline = typeof navigator === 'object' && navigator && navigator.onLine === false;
+    const ack = promise.catch((err) => {
+      if (!left) throw err;
+      say(`剛才有一筆沒有存進雲端。${firestoreErrorText(err)}`);
+    });
+    const queued = new Promise((resolve) => {
+      setTimeout(() => { left = true; resolve(); }, offline ? 0 : ACK_WAIT_MS);
+    });
+    return Promise.race([ack, queued]);
+  };
+
   const root = `users/${user.uid}`;
   const docRef = (...segs) => F.doc(db, root, ...segs);
   const colRef = (name) => F.collection(db, root, name);
@@ -182,17 +210,17 @@ export async function createFirestoreStore(handle) {
       const snap = await F.getDoc(docRef('profile', 'me'));
       if (snap.exists()) return { ...DEFAULT_PROFILE, ...snap.data() };
       const fresh = { ...DEFAULT_PROFILE, updatedAt: nowIso() };
-      await F.setDoc(docRef('profile', 'me'), fresh);
+      await written(F.setDoc(docRef('profile', 'me'), fresh));
       return fresh;
     },
     async setProfile(patch) {
       const next = { ...patch, updatedAt: nowIso() };
-      await F.setDoc(docRef('profile', 'me'), next, { merge: true });
+      await written(F.setDoc(docRef('profile', 'me'), next, { merge: true }));
       return raw.getProfile();
     },
 
     async listFoods() {
-      const snap = await F.getDocs(colRef('foods'));
+      const snap = notFromEmptyCache(await F.getDocs(colRef('foods')));
       const list = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
       return list.sort((a, b) => {
         const diff = (b.useCount || 0) - (a.useCount || 0);
@@ -203,18 +231,18 @@ export async function createFirestoreStore(handle) {
     async upsertFood(food) {
       const id = food.id || newId('food');
       const next = { ...food, id, updatedAt: nowIso() };
-      await F.setDoc(docRef('foods', id), next);
+      await written(F.setDoc(docRef('foods', id), next));
       return next;
     },
     async bumpFoodUse(foodId) {
-      await F.setDoc(
+      await written(F.setDoc(
         docRef('foods', foodId),
         { useCount: F.increment(1), lastUsedAt: nowIso(), updatedAt: nowIso() },
         { merge: true },
-      );
+      ));
     },
     async deleteFood(foodId) {
-      await F.deleteDoc(docRef('foods', foodId));
+      await written(F.deleteDoc(docRef('foods', foodId)));
     },
 
     async getDay(date) {
@@ -223,7 +251,7 @@ export async function createFirestoreStore(handle) {
     },
     async setDay(date, day) {
       const next = { ...normalizeDay(day, date), date, updatedAt: nowIso() };
-      await F.setDoc(docRef('days', date), next);
+      await written(F.setDoc(docRef('days', date), next));
       return next;
     },
     async listDays(fromDate, toDate) {
@@ -252,7 +280,7 @@ export async function createFirestoreStore(handle) {
       for (const f of METRIC_NUMBER_FIELDS) {
         if (next[f] === undefined) next[f] = null;
       }
-      await F.setDoc(docRef('metrics', metricDocId(next)), next);
+      await written(F.setDoc(docRef('metrics', metricDocId(next)), next));
       return next;
     },
     async listMetrics(fromDate, toDate) {
@@ -369,6 +397,23 @@ export async function createFirestoreStore(handle) {
         say(firestoreErrorText(err));
         store.lastError = { code: err && err.code ? String(err.code) : '', message: String((err && err.message) || err) };
         return SAFE[name](...args);
+      }
+    };
+  }
+
+  // 「先讀再寫」一律走這一組，不走上面那組。
+  // 上面那組讀取失敗時會回一個空的 Day，拿它加一筆再存回去，等於用空白蓋掉當天全部紀錄。
+  // 這一組讀不到就拋出，寫入那一行根本不會執行。err.message 已經是給人看的中文。
+  store.strict = {};
+  for (const name of Object.keys(SAFE)) {
+    store.strict[name] = async (...args) => {
+      try {
+        return await raw[name](...args);
+      } catch (err) {
+        store.lastError = { code: err && err.code ? String(err.code) : '', message: String((err && err.message) || err) };
+        const out = new Error(firestoreErrorText(err));
+        out.code = store.lastError.code;
+        throw out;
       }
     };
   }

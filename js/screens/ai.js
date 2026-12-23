@@ -648,7 +648,7 @@ export default {
       }
       let existing = [];
       try {
-        existing = await ctx.store.listFoods();
+        existing = await ctx.store.strict.listFoods();
       } catch (err) {
         toast('讀不到食物庫，預覽只能先當成全部新增：' +
           (err && err.message ? err.message : String(err)), 'alert');
@@ -676,7 +676,7 @@ export default {
       render();
       try {
         // 重新讀一次：合併的依據必須是寫入當下的食物庫，不是預覽當時的快照。
-        const fresh = await ctx.store.listFoods();
+        const fresh = await ctx.store.strict.listFoods();
         const plan = payloadToFoods(pf.payload, pf.choices, fresh);
         if (!plan.ok) {
           st.errors = plan.errors;
@@ -685,7 +685,7 @@ export default {
         let updated = 0;
         for (const food of plan.foods) {
           if (food.id) updated += 1;
-          await ctx.store.upsertFood(food);
+          await ctx.store.strict.upsertFood(food);
         }
         const added = plan.foods.length - updated;
         toast(`已寫進食物庫：新增 ${added} 筆、更新 ${updated} 筆。`, 'info');
@@ -716,7 +716,7 @@ export default {
       render();
       try {
         // 重新讀一次：撞名的依據必須是寫入當下的食物庫，不是預覽當時的快照。
-        const fresh = await ctx.store.listFoods();
+        const fresh = await ctx.store.strict.listFoods();
         const plan = estimateFoodsPlan(p.payload, p.picks, fresh);
         if (plan.blocked.length) {
           toast(`${plan.blocked.join('、')} 已經在食物庫裡了，這次沒有動它。` +
@@ -726,7 +726,7 @@ export default {
           if (plan.errors.length) toast(plan.errors.join('　'), 'alert');
           return;
         }
-        for (const food of plan.foods) await ctx.store.upsertFood(food);
+        for (const food of plan.foods) await ctx.store.strict.upsertFood(food);
         toast(`已存進食物庫 ${plan.foods.length} 筆。`, 'info');
         // 存好的那幾筆取消勾選：留著的話那顆鈕還是亮的，再按一次會被自己撞名擋下，
         // 而那句「已經在食物庫裡了」會讓她以為剛剛沒存成功。
@@ -748,8 +748,8 @@ export default {
       render();
       try {
         const { payload, items } = st.pending;
-        const fresh = await ctx.store.getDay(payload.date);
-        await ctx.store.setDay(payload.date, withItems(fresh, payload.meal, items));
+        const fresh = await ctx.store.strict.getDay(payload.date);
+        await ctx.store.strict.setDay(payload.date, withItems(fresh, payload.meal, items));
         toast(`已寫入 ${items.length} 筆到 ${payload.date} 的${mealLabel(payload.meal)}。`, 'info');
         // 預覽要留著：旁邊那顆「存進食物庫」是獨立的一件事，清掉 pending 等於把它收走。
         // 改成記一個旗標——那顆鈕變灰，所以也不會按第二次寫兩遍。

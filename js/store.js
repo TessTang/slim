@@ -228,6 +228,8 @@ export function createLocalStore(storageArg) {
     },
   };
 
+  // 本機模式沒有「連不上」這種失敗，所以兩組是同一組。契約 §2 的 strict 見 js/firebase.js。
+  store.strict = store;
   return store;
 }
 

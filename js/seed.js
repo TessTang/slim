@@ -92,7 +92,8 @@ export function isUntouchedLegacySeed(foods) {
 export async function seedIfEmpty(store) {
   const result = { foods: 0, metrics: 0, removed: 0 };
 
-  let foods = await store.listFoods();
+  // 讀不到就拋出、什麼都不種：把「連不上」當成「食物庫是空的」會蓋掉她改過的那幾樣。
+  let foods = await store.strict.listFoods();
   if (isUntouchedLegacySeed(foods)) {
     for (const f of foods) {
       await store.deleteFood(f.id);

@@ -584,10 +584,17 @@ export default {
         addedAt: now,
       }));
 
-      const fresh = await ctx.store.getDay(date);
-      fresh.meals[meal] = (fresh.meals[meal] || []).concat(items);
-      fresh.updatedAt = now;
-      await ctx.store.setDay(date, fresh);
+      // 讀不到當天就不寫：拿空白的一天去加，會把那天原本的紀錄全部蓋掉。
+      // 停在這個畫面，選好的東西都還在，再按一次就好。
+      try {
+        const fresh = await ctx.store.strict.getDay(date);
+        fresh.meals[meal] = (fresh.meals[meal] || []).concat(items);
+        fresh.updatedAt = now;
+        await ctx.store.strict.setDay(date, fresh);
+      } catch (err) {
+        toast(`這一餐沒有存，選好的東西還在，請再試一次。${(err && err.message) || err}`, 'alert');
+        return;
+      }
       // 這次就好的東西不在庫裡，bumpFoodUse 會找不到；而且它本來就不該累積使用次數。
       for (const e of list) {
         if (!isOneOff(e.line.food)) await ctx.store.bumpFoodUse(e.line.food.id);
