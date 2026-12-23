@@ -260,9 +260,11 @@ export function planForDate({ fromKg, toKg, days, tdee, floor, heightCm }) {
 //   warns 只是說明，不擋。偏離國健署的設定一律只說明，不阻擋。
 export function checkTargets(next, ctx = {}) {
   const errors = [];
-  const bad = new Set();   // 哪幾欄有問題，匯入時只略過那幾欄
-  const no = (field, text) => { errors.push(text); bad.add(field); };
   const doctor = [];
+  const faults = [];   // { field, text }：哪一欄有問題。匯入時只略過那幾欄，設定頁只擋這次改到的
+  const asks = [];     // { field, text }：要確認是醫師或營養師給的
+  const no = (field, text) => { errors.push(text); faults.push({ field, text }); };
+  const ask = (field, text) => { doctor.push(text); asks.push({ field, text }); };
   const warns = [];
   const n = next || {};
   const { tdee, block, heightCm, sex, age, body } = ctx;
@@ -273,9 +275,9 @@ export function checkTargets(next, ctx = {}) {
 
   if (isNum(kcal)) {
     if (kcal < 800) no('kcalTargetBase', '熱量上限不能低於 800 kcal');
-    else if (mine('kcalTargetBase')) { /* 採用建議值 */ } else if (kcal < HPA.kcalMin) doctor.push('熱量上限低於國健署的 1200 kcal');
-    else if (block && pos(tdee) && kcal < tdee) doctor.push('你的狀況不提供減脂，這個熱量低於每日消耗');
-    else if (pos(ctx.floor) && kcal < ctx.floor) doctor.push(`熱量上限低於你的基礎代謝換算的 ${ctx.floor} kcal`);
+    else if (mine('kcalTargetBase')) { /* 採用建議值 */ } else if (kcal < HPA.kcalMin) ask('kcalTargetBase', '熱量上限低於國健署的 1200 kcal');
+    else if (block && pos(tdee) && kcal < tdee) ask('kcalTargetBase', '你的狀況不提供減脂，這個熱量低於每日消耗');
+    else if (pos(ctx.floor) && kcal < ctx.floor) ask('kcalTargetBase', `熱量上限低於你的基礎代謝換算的 ${ctx.floor} kcal`);
     if (isNum(n.kcalFloor) && kcal < n.kcalFloor) no('kcalTargetBase', '熱量上限不能低於熱量下限');
     if (pos(tdee) && kcal > tdee * 1.3) no('kcalTargetBase', `熱量上限不能超過每日消耗的 130%（${Math.round(tdee * 1.3)} kcal）`);
     if (pos(tdee) && (tdee - kcal) * 7 / KCAL_PER_KG > 1) warns.push('這個熱量每週會掉超過 1 公斤，過度激烈，容易掉肌肉也容易復胖。');
@@ -283,8 +285,8 @@ export function checkTargets(next, ctx = {}) {
   const least = pos(ctx.floor) ? ctx.floor : null;   // 依這個人的基礎代謝算出的下限
   if (isNum(n.kcalFloor)) {
     if (n.kcalFloor < 800) no('kcalFloor', '熱量下限不能低於 800 kcal');
-    else if (!mine('kcalFloor') && n.kcalFloor < HPA.kcalMin) doctor.push('熱量下限低於國健署的 1200 kcal');
-    else if (least && n.kcalFloor < least) doctor.push(`熱量下限低於你的基礎代謝換算的 ${least} kcal`);
+    else if (!mine('kcalFloor') && n.kcalFloor < HPA.kcalMin) ask('kcalFloor', '熱量下限低於國健署的 1200 kcal');
+    else if (least && n.kcalFloor < least) ask('kcalFloor', `熱量下限低於你的基礎代謝換算的 ${least} kcal`);
   }
   const protPct = pos(kcal) && isNum(n.proteinTargetG) ? n.proteinTargetG * 4 / kcal * 100 : 0;
   if (protPct > 35 + 1e-9) no('proteinTargetG', `蛋白質不能超過熱量的 35%（最多 ${Math.floor(kcal * 0.35 / 4)} g）`);
@@ -304,7 +306,7 @@ export function checkTargets(next, ctx = {}) {
     else if (protPct && protPct + n.carbPctHi > 80 + 1e-9) no('carbPctHi', '蛋白質加碳水不能超過 80%，要留至少 20% 給脂肪');
     if (n.carbPctLo < HPA.carbLo && !(mine('carbPctLo') && mine('carbPctHi'))) warns.push('碳水低於國健署建議的 50–60%，屬於個人飲食選擇。');
     if (n.carbPctLo < HPA.carbLo && !(mine('carbPctLo') && mine('carbPctHi')) && has(ctx.profile, 'diabetes')) {
-      doctor.push('有糖尿病或使用降血糖藥，較低碳要先問過醫師');
+      ask('carbPctLo', '有糖尿病或使用降血糖藥，較低碳要先問過醫師');
     }
   }
 
@@ -329,7 +331,7 @@ export function checkTargets(next, ctx = {}) {
       }
     }
   }
-  return { errors, doctor, warns, bad: [...bad] };
+  return { errors, doctor, warns, faults, asks, bad: [...new Set(faults.map((x) => x.field))] };
 }
 
 // ---- 該不該重新看一次目標 ----

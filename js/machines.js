@@ -47,12 +47,14 @@ export function bodyFrom(metrics, profile) {
   const mine = list.filter((m) => m.source === main);
   const pick = (from, key) => from.find((m) => isNum(m[key]) && m[key] > 0) || null;
   const w = pick(mine, 'weightKg') || pick(list, 'weightKg');
+  // 主要機器沒量過的話，體脂率跟著「有體重的那一台」走，不同機器的數字不混用。
+  const same = pick(mine, 'weightKg') || !w ? mine : list.filter((m) => m.source === w.source);
   const val = (from, key) => { const m = pick(from, key); return m ? m[key] : null; };
   return {
     weightKg: w ? w.weightKg : null,
     weightDate: w ? w.date : null,
     source: w ? w.source : null,
-    bodyFatPct: val(mine, 'bodyFatPct'),
+    bodyFatPct: val(same, 'bodyFatPct'),
     ffmKg: pro ? val(mine, 'ffmKg') : null,
     bmrKcal: pro ? val(mine, 'bmrKcal') : null,
   };

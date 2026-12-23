@@ -3,14 +3,19 @@
 // 裝的是三件事：模式與登入、備份（匯出與匯入）、Profile 的目標設定。
 
 import { MEALS, SOURCES } from './schema.js';
+import { todayKey } from './nutrition.js';
 import { el, clear, toast } from './ui.js';
 import { createLocalStore } from './store.js';
 import { checkRestore } from './backup.js';
 import { clearAiResults } from './ai-job.js';
 import { cleanEmail } from './access.js';
+import { mountGoals, screenImport } from './panel-goals.js';
+import { mountDisplay } from './panel-display.js';
 import {
   FIRESTORE_RULES, RULES_WHERE, RULES_WHY, firestoreGuidance, firestoreErrorText, isQuietReason,
 } from './fberrors.js';
+
+export { parseGoals } from './panel-goals.js';
 
 // ---- CSV ----
 
@@ -93,44 +98,6 @@ function stamp(now) {
 export const backupName = (kind, now) => (kind === 'json'
   ? `slim-backup-${stamp(now)}.json`
   : `slim-${kind}-${stamp(now)}.csv`);
-
-// ---- Profile 的目標設定 ----
-
-// optional 的欄位可以留白（存成 null＝沒有設目標，畫面只顯示吃了多少）。
-const GOAL_FIELDS = [
-  { key: 'heightCm', label: '身高', unit: 'cm', step: 0.5, min: 80, max: 250, optional: true },
-  { key: 'age', label: '年齡', unit: '歲', step: 1, min: 10, max: 120, optional: true, int: true },
-  { key: 'proteinTargetG', label: '蛋白目標', unit: 'g', step: 1, min: 0, max: 400, optional: true },
-  { key: 'kcalTargetBase', label: '熱量基礎上限', unit: 'kcal', step: 10, min: 0, max: 6000, optional: true },
-  { key: 'kcalFloor', label: '最低攝取', unit: 'kcal', step: 10, min: 0, max: 4000, optional: true },
-  // 脂肪現在是推導值（碳水區間吃剩的那塊），唯一還能設的只有這條最低攝取線。
-  { key: 'fatFloorG', label: '脂肪最低', unit: 'g', step: 1, min: 0, max: 300, optional: true },
-  // 碳水正常區間＝熱量上限的 carbPctLo%~carbPctHi%，兩端都算不正常。
-  { key: 'carbPctLo', label: '碳水下界 %', unit: '%', step: 1, min: 0, max: 100, optional: true },
-  { key: 'carbPctHi', label: '碳水上界 %', unit: '%', step: 1, min: 0, max: 100, optional: true },
-  { key: 'waterTargetMl', label: '飲水目標', unit: 'ml', step: 100, min: 0, max: 8000, optional: true },
-  { key: 'dayRolloverHour', label: '換日時間', unit: '點', step: 1, min: 0, max: 23 },
-  { key: 'goalWeightKg', label: '目標體重', unit: 'kg', step: 0.1, min: 0, max: 200, optional: true },
-  { key: 'goalBodyFatPct', label: '目標體脂率', unit: '%', step: 0.1, min: 0, max: 70, optional: true },
-];
-
-export function parseGoals(draft) {
-  const patch = {};
-  const errors = [];
-  for (const f of GOAL_FIELDS) {
-    const raw = String(draft[f.key] ?? '').trim();
-    if (raw === '') {
-      if (f.optional) { patch[f.key] = null; continue; }
-      errors.push(`${f.label}不能留空`);
-      continue;
-    }
-    const n = Number(raw);
-    if (!Number.isFinite(n)) { errors.push(`${f.label}要是數字`); continue; }
-    if (n < f.min || n > f.max) { errors.push(`${f.label}要在 ${f.min} 到 ${f.max} 之間`); continue; }
-    patch[f.key] = (f.int || f.key === 'dayRolloverHour') ? Math.round(n) : n;
-  }
-  return errors.length ? { ok: false, errors } : { ok: true, patch };
-}
 
 // ---- 退回本機的原因 ----
 
@@ -239,14 +206,12 @@ export function openPanel(ctx) {
 
   const store = ctx.store;
   let profile = ctx.profile;
-  const draft = {};
-  for (const f of GOAL_FIELDS) draft[f.key] = String(profile[f.key] ?? '');
 
   let profileUnread = !!ctx.profileUnread;
   const reread = async () => {
     profile = await store.strict.getProfile();
     profileUnread = false;
-    for (const f of GOAL_FIELDS) draft[f.key] = String(profile[f.key] ?? '');
+    display.render();
     if (typeof ctx.onProfileSaved === 'function') ctx.onProfileSaved(profile);
   };
 
@@ -259,6 +224,7 @@ export function openPanel(ctx) {
     if (typeof ctx.onClose === 'function') ctx.onClose();
   };
   function onKey(ev) {
+    if (document.getElementById('slim-wiz')) return;   // 問卷開在上面時，Esc 不收掉底下的設定
     if (ev.key === 'Escape') { ev.preventDefault(); close(); }
   }
   document.addEventListener('keydown', onKey);
@@ -273,6 +239,18 @@ export function openPanel(ctx) {
     el('h3', null, title),
     note ? el('p', { class: 'panel-note' }, note) : null,
     ...kids);
+
+  const env = {
+    store, sec, today: todayKey(profile, new Date()), reread,
+    getProfile: () => profile,
+    unread: () => profileUnread,
+    onSaved: (saved) => {
+      profile = saved;
+      if (typeof ctx.onProfileSaved === 'function') ctx.onProfileSaved(profile);
+    },
+  };
+  const display = mountDisplay(env);
+  const goals = mountGoals(env);
 
   const line = (k, v) => el('div', { class: 'panel-line' },
     el('span', null, k), el('span', { class: 'mono' }, v));
@@ -394,6 +372,15 @@ export function openPanel(ctx) {
       : { ok: false, text: `寫入後核對不符：${r.problems.join('；')}` };
   }
 
+  // 匯入前先檢查目標。離譜的數字（例如熱量 300）不寫進去，其他照寫，最後列出哪幾項沒有匯入。
+  async function screen(data) {
+    if (!data.profile) return [];
+    const r = screenImport(data.profile, await store.strict.getProfile(), data.metrics, env.today);
+    data.profile = r.profile;
+    return r.dropped;
+  }
+  const withLeft = (v, left) => (left.length ? { ...v, text: `${v.text}。這幾項目標沒有匯入，因為數字不合理：${left.join('；')}` } : v);
+
   function importSection() {
     if (!pending) {
       return el('div', null,
@@ -419,12 +406,13 @@ export function openPanel(ctx) {
           onclick: async (ev) => {
             ev.target.disabled = true;
             try {
+              const left = await screen(pending.data);
               await store.strict.importAll(pending.data);
-              verdict = await verifyRestore(pending.data);
+              verdict = withLeft(await verifyRestore(pending.data), left);
               pending = null;
               profile = await store.strict.getProfile();
               profileUnread = false;
-              for (const f of GOAL_FIELDS) draft[f.key] = String(profile[f.key] ?? '');
+              display.render(); goals.reset();
               toast(verdict.text, verdict.ok ? 'info' : 'alert');
               if (typeof ctx.onImported === 'function') ctx.onImported(profile);
               render();
@@ -506,12 +494,13 @@ export function openPanel(ctx) {
             onclick: async (ev) => {
               ev.target.disabled = true;
               try {
+                const left = await screen(uploadPending.dump);
                 await store.strict.importAll(uploadPending.dump);
-                verdict = await verifyRestore(uploadPending.dump);
+                verdict = withLeft(await verifyRestore(uploadPending.dump), left);
                 uploadPending = null;
                 profile = await store.strict.getProfile();
                 profileUnread = false;
-                for (const f of GOAL_FIELDS) draft[f.key] = String(profile[f.key] ?? '');
+                display.render(); goals.reset();
                 toast(verdict.text, verdict.ok ? 'info' : 'alert');
                 if (typeof ctx.onImported === 'function') ctx.onImported(profile);
                 render();
@@ -637,66 +626,9 @@ export function openPanel(ctx) {
       importSection());
   }
 
-  function goalsSection() {
-    if (profileUnread) {
-      return sec('目標設定',
-        '目前讀不到你的目標，所以先不能改，免得把原本的蓋掉。',
-        el('div', { class: 'panel-btns' },
-          el('button', {
-            type: 'button', class: 'btn', dataset: { testid: 'goal-retry' },
-            onclick: async (ev) => {
-              ev.target.disabled = true;
-              try {
-                await reread();
-                render();
-              } catch (err) {
-                ev.target.disabled = false;
-                toast(`還是讀不到。${(err && err.message) || err}`, 'alert');
-              }
-            },
-          }, '再讀一次')));
-    }
-    const rows = GOAL_FIELDS.map((f) => el('div', { class: 'panel-field' },
-      el('label', { for: `panel-${f.key}` }, f.label),
-      el('span', { class: 'panel-input' },
-        el('input', {
-          id: `panel-${f.key}`, type: 'number', inputmode: 'decimal',
-          step: String(f.step), min: String(f.min), max: String(f.max),
-          class: 'mono', value: draft[f.key], placeholder: f.optional ? '沒填也可以' : '必填',
-          dataset: { testid: `goal-${f.key}` },
-          oninput: (ev) => { draft[f.key] = ev.target.value; },
-          style: {
-            background: 'var(--card-sunk)', border: '0', borderRadius: 'var(--r-btn)',
-            boxShadow: 'inset 0 3px 6px rgba(31,45,61,.16)', padding: '6px 10px',
-          },
-        }),
-        el('span', { class: 'panel-unit' }, f.unit))));
-
-    return sec('目標設定',
-      '這些是兩根量柱與達成率的基準。跑滿 14 天後可以用趨勢畫面的實測 TDEE 回來調熱量。'
-      + '身高與年齡只給 BMI、腰高比與理想範圍用，沒填也能存，只是那幾個欄位會顯示「—」。',
-      ...rows,
-      el('p', { class: 'panel-note is-mute' }, '換日時間 4 點的意思是：半夜 2 點吃的宵夜算前一天。'),
-      el('div', { class: 'panel-btns' },
-        el('button', {
-          type: 'button', class: 'btn-solid', dataset: { testid: 'goal-save' },
-          onclick: async (ev) => {
-            const parsed = parseGoals(draft);
-            if (!parsed.ok) { toast(parsed.errors[0], 'alert'); return; }
-            ev.target.disabled = true;
-            try {
-              profile = await store.strict.setProfile(parsed.patch);
-              toast('目標已更新', 'info');
-              if (typeof ctx.onProfileSaved === 'function') ctx.onProfileSaved(profile);
-            } catch (err) {
-              toast(`存不起來：${err.message || err}`, 'alert');
-            }
-            ev.target.disabled = false;
-          },
-        }, '存起來')));
-  }
-
   function render() {
+    // 還沒登入（或退回本機）的人第一件事是登入，其他時候設定放最上面。
+    const needLogin = store.mode === 'local' && store.configured;
     clear(root);
     root.appendChild(el('div', { class: 'panel-scrim', onclick: close }));
     root.appendChild(el('div', {
@@ -709,7 +641,7 @@ export function openPanel(ctx) {
       el('div', { class: 'panel-head' },
         el('div', null,
           el('strong', null, '資料與設定'),
-          el('span', null, '備份、登入、目標')),
+          el('span', null, '顯示、目標、登入、備份')),
         el('button', {
           type: 'button', class: 'panel-x', 'aria-label': '關閉',
           dataset: { testid: 'panel-close' }, onclick: close,
@@ -719,11 +651,13 @@ export function openPanel(ctx) {
           },
         }, '關閉')),
       el('div', { class: 'panel-body' },
-        modeSection(),
+        needLogin ? modeSection() : null,
+        display.host,
+        goals.host,
+        needLogin ? null : modeSection(),
         membersSection(),
         uploadSection(),
-        backupSection(),
-        goalsSection())));
+        backupSection())));
   }
 
   render();
