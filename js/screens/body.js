@@ -183,6 +183,7 @@ export default {
       formDate: ctx.date,
       draft: {},
       draftError: '',
+      existing: null,
       metrics: [],
     };
 
@@ -215,6 +216,7 @@ export default {
         draft[f.key] = existing && existing[f.key] != null ? String(existing[f.key]) : '';
       });
       state.draft = draft;
+      state.existing = existing;
     }
 
     function parseDraft() {
@@ -224,7 +226,8 @@ export default {
         weightKg: null, bodyFatPct: null, muscleKg: null, smmKg: null,
         ffmKg: null, bmrKcal: null, visceral: null, ecwRatio: null, metabolicAge: null,
         waistCm: null, armCm: null, hipCm: null, thighCm: null, calfCm: null,
-        note: '',
+        // 表單上沒有備註欄，所以原本寫的要帶著走，不能存成空的。
+        note: (state.existing && state.existing.note) || '',
       };
       Object.keys(state.draft).forEach((k) => {
         const raw = String(state.draft[k]).trim();
