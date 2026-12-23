@@ -10,7 +10,7 @@ import {
 } from '../nutrition.js';
 import { el, clear, fmt, trackGauge, numberStepper, toast } from '../ui.js';
 import {
-  TRACKS, displayOf, tracksOf, isOver, limitText, noteText, noGoalText,
+  TRACKS, displayOf, tracksOf, isOver, lowBy, limitText, noteText, noGoalText,
 } from '../tracks.js';
 import { TK, SANS, MONO, COND } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle, SUNK } from '../skin.js';
@@ -108,6 +108,12 @@ export default {
       if (recap) root.appendChild(recapCard());
       if (show.num.length) root.appendChild(readouts(tracks, show.num, toggle));
       if (show.bar.length) root.appendChild(gauges(tracks, show.bar, toggle));
+      // 今天還沒吃完時不提醒：記了晚餐才算數。補記過去的日子一律看得到。
+      const low = lowBy(tracks.kcal);
+      if (low && show.visible.includes('kcal') && (!isToday() || day.meals.dinner.length)) {
+        root.appendChild(E('div', { dataset: { testid: 'too-little' }, style: card({ padding: '12px 16px', fontSize: '15px', lineHeight: '1.7' }) },
+          `${isToday() ? '今天' : '這一天'}吃得太少，比最低的 ${n0(tracks.kcal.floorMin)} kcal 還少 ${n0(low)}。如果是漏記，補上就好。`));
+      }
       if (expanded && show.visible.includes(expanded)) {
         const t = tracks[expanded];
         if (t.kind === 'plain' || !DETAIL[expanded]) root.appendChild(simpleDetail(t));
@@ -215,7 +221,7 @@ export default {
         const t = tracks[key];
         return E('div', {
           onclick: () => onOpen(key),
-          dataset: { testid: `readout-${key}` },
+          class: 'readout', dataset: { testid: `readout-${key}` },
           style: {
             flex: '1', padding: '12px 14px 11px', cursor: 'pointer', borderRadius: '18px',
             borderRight: divider ? `2px dashed ${TK.cardSunk}` : 'none',
@@ -223,7 +229,7 @@ export default {
           },
         },
           E('div', { style: { fontSize: '13px', color: TK.ink70, letterSpacing: '2px' } }, t.label),
-          E('div', { style: { display: 'flex', alignItems: 'baseline', gap: '5px' } },
+          E('div', { class: 'readout-num', style: { display: 'flex', alignItems: 'baseline', gap: '0 5px' } },
             E('span', { style: { fontFamily: COND, fontSize: '42px', fontWeight: '700', lineHeight: '1', color: key === 'kcal' ? TK.accentInk : TK.ink } }, n0(t.value)),
             // nowrap：區間型那兩格的 "/ 114~146 g" 在 390px 下會從「146」與「g」之間
             // 斷開，讀起來像兩個數字。整串一起換行才看得懂。
@@ -239,7 +245,7 @@ export default {
         const pair = keys.slice(i, i + 2);
         kids.push(E('div', { style: { display: 'flex' } }, ...pair.map((k, j) => cell(k, j === 0 && pair.length > 1))));
       }
-      return E('div', { style: card({ padding: '2px 2px' }) }, ...kids);
+      return E('div', { class: 'readouts', style: card({ padding: '2px 2px' }) }, ...kids);
     }
 
     // 量柱一排最多三根，超過就換下一排：手機寬度再多一根，刻度的字會疊在一起。

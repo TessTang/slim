@@ -7,7 +7,7 @@ import {
   defaultPortion, portionAsDefault,
 } from '../nutrition.js';
 import { el, clear, fmt, trackGauge, numberStepper, toast } from '../ui.js';
-import { displayOf, tracksOf, isOver, sideOf, limitText } from '../tracks.js';
+import { displayOf, tracksOf, isOver, lowBy, sideOf, limitText } from '../tracks.js';
 import { TK, SANS, MONO, COND } from '../tokens.js';
 import { card, cardFlush, solidBtn, ghostBtn, sunkInput, pill, sectionLabelStyle } from '../skin.js';
 import { rankFoods, splitFoodsByUse, isOneOff, ONCE_PREFIX } from '../foodlist.js';
@@ -566,6 +566,7 @@ export default {
       const bands = ['carb', 'fat'].map(use).filter(Boolean);
       const sodium = use('sodium');
       const parts = bands.map((t) => t.label + bandGapText(t));
+      if (kcal && lowBy(kcal)) parts.push(`熱量離最低的 ${n0(kcal.floorMin)} kcal 還差 ${n0(lowBy(kcal))}`);
       if (sodium && isOver(sodium)) parts.push(`鈉會超 ${n0(sodium.value - sodium.target)} mg`);
       if (!parts.length) return;
       hintEl.appendChild(E('div', {

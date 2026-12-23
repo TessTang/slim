@@ -249,7 +249,7 @@ function lineChart({ dates, series, unit, decimals, goal, marked }) {
 // bandLo/bandHi：逐日的正常區間下界/上界（碳水用，跟著當天有氧浮動，不是固定線）。
 // 不傳這兩個參數時，整段行為與原本的單一上限線版本逐行相同——kcal／蛋白兩張既有圖
 // 不會因為這次擴充而變一個像素。
-function barChart({ dates, values, limits, limitLabel, unit, bandLo, bandHi, bandLabel, todayDate }) {
+function barChart({ dates, values, limits, limitLabel, unit, bandLo, bandHi, bandLabel, todayDate, floors }) {
   const g = GEO;
   const plotW = g.w - g.l - g.r;
   const step = plotW / Math.max(1, dates.length);
@@ -257,6 +257,7 @@ function barChart({ dates, values, limits, limitLabel, unit, bandLo, bandHi, ban
   const hasBand = !!(bandLo && bandHi);
   const all = values.filter((v) => v != null)
     .concat((limits || []).filter((v) => v != null))
+    .concat((floors || []).filter((v) => v != null))
     .concat(hasBand ? bandLo.filter((v) => v != null) : [])
     .concat(hasBand ? bandHi.filter((v) => v != null) : []);
   const hi = all.length ? Math.max.apply(null, all) : 1;
@@ -368,7 +369,23 @@ function barChart({ dates, values, limits, limitLabel, unit, bandLo, bandHi, ban
     }
   }
 
+  // 熱量下限：每天各一小段虛線，跟今日頁量柱上「最低」那條同一種畫法。
+  let lowCount = 0;
+  let named = false;
+  (floors || []).forEach((f, i) => {
+    if (f == null) return;
+    if (values[i] > 0 && values[i] < f && dates[i] !== todayDate) lowCount += 1;
+    const x = g.l + step * i;
+    const line = sv('line', { x1: x, y1: yOf(f), x2: x + step, y2: yOf(f), stroke: TK.alertInk, 'stroke-width': 1.5, 'stroke-dasharray': '2 3' });
+    line.dataset.floor = dates[i];
+    svg.appendChild(line);
+    if (named) return;
+    named = true;
+    svg.appendChild(sv('text', { x: Math.min(x + 1, g.w - g.r - 60), y: yOf(f) + 14, fill: TK.alertInk, 'font-size': 12, 'font-weight': 700, stroke: SURFACE, 'stroke-width': 3.5, 'paint-order': 'stroke' }, `最低 ${Math.round(f)}`));
+  });
+
   const wrap = E('div', { style: { position: 'relative' } });
+  wrap.dataset.lowDays = String(lowCount);
   wrap.appendChild(svg);
   tipLayer(wrap, svg, dates, (i) => {
     const v = values[i];
@@ -602,6 +619,7 @@ export default {
         bandLo: band ? list.map((t) => (t ? t.lo : null)) : null,
         bandHi: band ? list.map((t) => (t ? t.hi : null)) : null,
         bandLabel: band ? '正常區間' : null,
+        floors: key === 'kcal' ? list.map((x) => (x && x.floorMin) || null) : null,
         todayDate: ctx.date,
         limitLabel: key === 'kcal' ? '當日上限' : `${kind === 'floor' ? '目標' : '上限'}${moved ? '' : ` ${n0(goals[0])}`}`,
         unit,
@@ -618,7 +636,7 @@ export default {
           : [eaten, { swatch: TK.alert, label: kind === 'floor' ? '超過目標的那天' : '超過上限的那天', block: true }]));
       const count = chart.dataset.overDays;
       box.appendChild(E('p', { style: { fontSize: '13px', color: TK.ink62 } }, `有紀錄 ${logged} 天` + ({
-        ceiling: ` · 超過上限 ${count} 天`, band: ` · 落在區間外 ${count} 天`, floor: ` · 達標 ${count} 天`,
+        ceiling: ` · 超過上限 ${count} 天${key === 'kcal' && list.some((x) => x && x.floorMin) ? ` · 低於最低 ${chart.dataset.lowDays} 天` : ''}`, band: ` · 落在區間外 ${count} 天`, floor: ` · 達標 ${count} 天`,
       }[kind] || '')));
       return box;
     }

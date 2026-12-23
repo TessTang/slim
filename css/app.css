@@ -915,3 +915,10 @@ table.data.ref.is-grid th, table.data.ref.is-grid td { padding-left: 5px; paddin
 .recap-cell small { font-size: var(--fs-tiny); color: var(--ink-62); }
 .recap-cell small.is-line { display: block; }
 .recap-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+
+/* 320px 寬的手機放不下「大數字 / 目標」一整排，目標換到下一行 */
+.readouts { container-type: inline-size; }
+@container (max-width: 320px) {
+  .readout { min-width: 0; }
+  .readout-num { flex-wrap: wrap; }
+}

@@ -351,7 +351,7 @@ function drawBars(ctx, plot, o) {
 
   let max = 1;
   for (const v of values) if (Number.isFinite(v)) max = Math.max(max, v);
-  for (const l of (o.limits || [])) if (Number.isFinite(l)) max = Math.max(max, l);
+  for (const l of (o.limits || []).concat(o.floors || [])) if (Number.isFinite(l)) max = Math.max(max, l);
   for (const h of (o.bandHi || [])) if (Number.isFinite(h)) max = Math.max(max, h);
   max *= 1.18;
 
@@ -419,6 +419,22 @@ function drawBars(ctx, plot, o) {
     ctx.restore();
   }
 
+  // 熱量下限：警示色的細點線。
+  if (o.floors) {
+    ctx.save();
+    ctx.strokeStyle = TK.alert;
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([3, 6]);
+    o.floors.forEach((f, i) => {
+      if (!Number.isFinite(f)) return;
+      ctx.beginPath();
+      ctx.moveTo(plot.px + cw * i, yOf(f));
+      ctx.lineTo(plot.px + cw * (i + 1), yOf(f));
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
   drawAxis(ctx, plot, dates);
 }
 
@@ -427,11 +443,13 @@ function drawKcalChart(ctx, x, y, summary, todayDate) {
   const rows = (summary && summary.days) || [];
   const plot = chartFrame(ctx, x, y, INNER, '每 日 熱 量',
     rows.some((r) => r.ceiling.ceiling !== null)
-      ? '虛線是當日上限（已把有氧消耗的一半加回去，所以每天不一樣）· 超出的那幾天是警示色' : '沒有設目標');
+      ? '虛線是當日上限（已把有氧消耗的一半加回去，所以每天不一樣）· 超出的那幾天是警示色'
+        + (rows.some((r) => r.kcalFloor) ? ' · 紅點線是最低' : '') : '沒有設目標');
   drawBars(ctx, plot, {
     dates: rows.map((r) => r.date),
     values: rows.map((r) => (r.logged ? r.totals.kcal : null)),
     limits: rows.map((r) => r.ceiling.ceiling),
+    floors: rows.map((r) => r.kcalFloor),
     unit: 'kcal',
     fill: TK.accent,
     todayDate,

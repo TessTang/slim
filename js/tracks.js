@@ -111,6 +111,8 @@ export function sideOf(t) {
   if (t.kind === 'band') return bandSide(v, t.lo, t.hi);
   return null;
 }
+// 離熱量下限還差多少。沒設下限、還沒吃東西、已經夠了都是 0。
+export const lowBy = (t) => (t.key === 'kcal' && t.floorMin && t.value > 0 ? Math.max(0, Math.round(t.floorMin - t.value)) : 0);
 export const isOver = (t) => sideOf(t) === 'over';
 
 // 「/ 1,300」「/ 99 g」「/ 114~146 g」。沒有目標就是空的，不寫 0。
@@ -175,6 +177,7 @@ export function gaugeOpts(t, height, compact) {
   if (t.kind === 'plain') return o;
   return {
     ...o, target: t.target,
-    ...(t.ceil && !compact ? { floorMin: t.floorMin, baseLine: t.ceil.base } : null),
+    ...(t.ceil ? { floorMin: t.floorMin } : null),
+    ...(t.ceil && !compact ? { baseLine: t.ceil.base } : null),
   };
 }

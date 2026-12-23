@@ -173,7 +173,7 @@ export function reportTextOf(data) {
   // 否則分段子集的字體只會載到 core 那一段，罕用字會掉成系統字。
   const parts = [
     '0123456789 /,.:％%＋+-－', data.date, weekdayLabel(data.date),
-    '今日紀錄 熱量 蛋白 碳水 還可以吃 已超出上限 還差 才吃滿 基礎 有氧 合計 尚未記錄',
+    '今日紀錄 熱量 蛋白 碳水 還可以吃 已超出上限 最低 還差 才吃滿 基礎 有氧 合計 尚未記錄',
     '距區間還差 超出區間 在正常區間內 區間 熱量',
     '脂肪 鈉 纖維 糖 沒有設目標 請依醫囑 有樣沒有資料 已吃滿 半額',
     '今日吃了什麼 食物 份量 今日照片 其他 飲水 重訓 有氧 體重 尚無紀錄 有 無 份 kcal g ml 公斤',
@@ -345,7 +345,8 @@ function trackLook(t, totals, macro) {
   }
   return {
     ...look,
-    den: `/ ${thou(t.target)} ${t.unit}`,
+    den: `/ ${thou(t.target)} ${t.unit}${t.floorMin ? ` · 最低 ${thou(t.floorMin)}` : ''}`,
+    mark: t.floorMin ? t.floorMin / t.target : null,
     // 有氧只回補一半（2026-12-22）。這裡要寫加回去的那個數，寫原始的有氧數字會
     // 讓「基礎 ＋ 有氧」加起來不等於上限——圖片是拿出去給人看的，算式錯特別明顯。
     extra: t.ceil && t.ceil.cardio ? `基礎 ${thou(t.ceil.base)} ＋ 有氧半額 ${thou(t.ceil.refund)}` : look.extra,
@@ -404,6 +405,11 @@ function drawTrack(ctx, x, y, w, o) {
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  if (o.mark && o.mark < 1) {   // 熱量下限
+    ctx.fillStyle = TK.alert;
+    ctx.fillRect(x + w * o.mark - 1.5, barY - 5, 3, barH + 10);
   }
 
   if (o.ratio > 1) {

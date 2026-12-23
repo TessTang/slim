@@ -387,6 +387,7 @@ export function periodSummary(current, days, metrics) {
     rows.push({
       date: day.date, day, totals, ceiling, macro, logged: totals.count > 0,
       proteinTarget: Number(profile && profile.proteinTargetG) || null,
+      kcalFloor: ceiling.ceiling === null ? null : Number(profile && profile.kcalFloor) || null,
     });
   }
 
