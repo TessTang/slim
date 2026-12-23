@@ -118,6 +118,10 @@ export default {
       }
       root.appendChild(sectionLabel('運動', true));
       root.appendChild(exerciseBlock(ceil, tracks.kcal.kind === 'plain'));
+      if (ctx.profile.trackPeriod) {
+        root.appendChild(sectionLabel('身體狀況', true));
+        root.appendChild(periodBlock());
+      }
       root.appendChild(footer());
       if (editing) root.appendChild(editSheet());
       return root;
@@ -817,6 +821,20 @@ export default {
             onclick: () => persist((d) => { d.waterMl = (d.waterMl || 0) + ml; }),
             style: Object.assign(ghostBtn(), { fontSize: '15px', padding: '11px 0' }),
           }, `＋${ml}`))));
+    }
+
+    // ---------- 生理期 ----------
+    function periodBlock() {
+      const box = E('input', {
+        type: 'checkbox', id: 'today-period', dataset: { testid: 'period' },
+        checked: day.period ? 'checked' : null,
+        onchange: (ev) => persist((d) => { d.period = !!ev.target.checked; }),
+        style: { width: '20px', height: '20px', accentColor: TK.ink, margin: '0' },
+      });
+      if (day.period) box.checked = true;
+      return E('div', { style: card({ padding: '6px 16px' }) },
+        E('label', { for: 'today-period', style: { display: 'flex', alignItems: 'center', gap: '10px', minHeight: '44px', fontSize: '15px', cursor: 'pointer' } },
+          box, isToday() ? '今天是生理期' : '這一天是生理期'));
     }
 
     // ---------- 運動 ----------

@@ -213,7 +213,7 @@ const GOAL_ITEMS = {
   ],
 };
 
-export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
+export function buildReportPrompt({ profile, days, metrics, measuredTdee, includePeriod }) {
   const p = profile || {};
   const dayList = Array.isArray(days) ? days : [];
   const metricList = Array.isArray(metrics) ? metrics : [];
@@ -290,6 +290,9 @@ export function buildReportPrompt({ profile, days, metrics, measuredTdee }) {
   }
   if (!dayList.length) lines.push('| （這段期間沒有任何飲食紀錄） | | | | | | | | | | |');
   else lines.push('', '鈉、纖維、糖不是每樣食物都有資料，「沒填」是沒有資料、不是 0，有數字的那幾天實際也可能更高。糖是標示上的總糖。');
+
+  const marked = includePeriod ? dayList.filter((d) => d.period).map((d) => d.date) : [];
+  if (marked.length) lines.push('', `這幾天是生理期：${marked.join('、')}。體重可能因為水分偏高，看趨勢時請把這幾天分開看。`);
 
   lines.push('', '## 身體量測 · 健身房 gym（基準，看絕對值）', '',
     '| 日期 | 體重 | 體脂率 | 肌肉量 | 骨骼肌 | 除脂體重 | BMR | 內臟脂肪 | 細胞外液 | 腰 | 臀 |',

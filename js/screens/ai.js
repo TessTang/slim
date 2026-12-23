@@ -237,6 +237,7 @@ export default {
       date: ctx.date,
       note: '',
       periodDays: 14,
+      withPeriod: true,
       prompt: '',
       // 期間分析報告回來的散文。不寫 store；會留在這台裝置的 localStorage（見 ai-job.js）。
       report: '',
@@ -266,6 +267,9 @@ export default {
       return { day, totals: dayTotals(day) };
     }
 
+    // 生理期是敏感資料：開了標記才有，而且每次都可以選擇不帶。
+    const withPeriod = () => !!ctx.profile.trackPeriod && st.withPeriod;
+
     async function generate() {
       if (st.tab === 'label') {
         // 標示上有什麼就讀什麼，這支提示詞不需要我這邊的任何上下文。
@@ -285,6 +289,7 @@ export default {
         st.prompt = buildReportPrompt({
           profile: ctx.profile, days, metrics,
           measuredTdee: measuredTdee(days, metrics, Math.min(st.periodDays, 14)),
+          includePeriod: withPeriod(),
         });
       }
       // 先繪製，#ai-prompt 存在之後降級路徑才選得到全文。
@@ -562,6 +567,7 @@ export default {
           return buildReportPrompt({
             profile: ctx.profile, days, metrics,
             measuredTdee: measuredTdee(days, metrics, Math.min(st.periodDays, 14)),
+            includePeriod: withPeriod(),
           });
         },
         schema: null,
@@ -1061,6 +1067,11 @@ export default {
           el('label', {}, el('span', { class: 'ai-lab' }, '截止日期'),
             dateInput()),
         ));
+        if (ctx.profile.trackPeriod) {
+          const box = on(el('input', { type: 'checkbox', id: 'ai-with-period' }), 'change', (e) => { st.withPeriod = e.target.checked; });
+          box.checked = st.withPeriod;
+          pad.appendChild(el('label', { class: 'check-row' }, box, el('span', {}, '把標記為生理期的日子也交給 AI，讓它判斷體重波動。不想給就取消勾選。')));
+        }
         pad.appendChild(el('div', { class: 'ai-note' },
           '報告模式的回覆是給你讀的文字，不會寫進資料庫。只有「照片估熱量」的 JSON 回覆會進下面的差異預覽。'));
       }

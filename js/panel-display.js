@@ -31,12 +31,13 @@ export function mountDisplay(env) {
   const host = el('div', { dataset: { testid: 'display-host' } });
   let busy = false;
 
-  async function save(display) {
+  const save = (display) => write({ display });
+  async function write(patch) {
     if (busy) return;
     busy = true;
     const at = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.testid : null;
     try {
-      env.onSaved(await store.strict.setProfile({ display }));
+      env.onSaved(await store.strict.setProfile(patch));
     } catch (err) {
       toast(`沒有存起來。${(err && err.message) || err}`, 'alert');
     }
@@ -87,6 +88,13 @@ export function mountDisplay(env) {
         if (r.error) toast(r.error, 'alert'); else save(r.display);
       }))) : null,
       more ? el('p', { class: 'panel-note is-mute' }, `已選 ${d.cols.length} 項。要換的話，先取消一項再選。`) : null));
+
+    if (p.sex !== 'male') {
+      host.appendChild(sec('生理期標記', '打開後，今日頁會多一個「生理期」可以勾，過去的日子也能補。體重趨勢圖會把那幾天標出來。',
+        el('div', { class: 'panel-field' }, el('span', { class: 'field-label' }, '生理期標記'),
+          el('span', { class: 'multi' }, chip(p.trackPeriod ? '開啟中' : '關閉中', !!p.trackPeriod, 'track-period', '生理期標記', () => write({ trackPeriod: !p.trackPeriod })))),
+        el('p', { class: 'panel-note is-mute' }, '只存在你自己的帳號。關掉不會刪除已經勾的日子。')));
+    }
   }
 
   render();

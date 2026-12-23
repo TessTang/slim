@@ -117,6 +117,7 @@ export function emptyDay(date) {
     waterMl: 0,
     cardioKcal: null,
     didResistance: false,
+    period: false,              // 生理期（設計 4.15，設定裡開了才看得到）
     targets: null,
     note: '',
     updatedAt: nowIso(),
@@ -136,6 +137,7 @@ export function normalizeDay(raw, date) {
     waterMl: Number.isFinite(raw.waterMl) ? raw.waterMl : 0,
     cardioKcal: Number.isFinite(raw.cardioKcal) ? raw.cardioKcal : null,
     didResistance: raw.didResistance === true,
+    period: raw.period === true,
     targets: normalizeTargets(raw.targets),
     note: typeof raw.note === 'string' ? raw.note : '',
     updatedAt: raw.updatedAt || base.updatedAt,

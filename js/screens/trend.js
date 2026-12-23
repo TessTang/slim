@@ -143,7 +143,7 @@ function axes(dates, ticks, yOf, fmtTick) {
   return frag;
 }
 
-function lineChart({ dates, series, unit, decimals, goal }) {
+function lineChart({ dates, series, unit, decimals, goal, marked }) {
   const g = GEO;
   const plotW = g.w - g.l - g.r;
   const step = plotW / Math.max(1, dates.length);
@@ -165,6 +165,13 @@ function lineChart({ dates, series, unit, decimals, goal }) {
   const svg = sv('svg', {
     viewBox: '0 0 ' + g.w + ' ' + g.h, role: 'img',
     style: 'display:block;width:100%;height:auto;touch-action:pan-y',
+  });
+  // 生理期那幾天鋪一層底色，畫在最下面。
+  dates.forEach((d, i) => {
+    if (!marked || !marked.has(d)) return;
+    const r = sv('rect', { x: g.l + step * i, y: g.t, width: step, height: g.h - g.b - g.t, fill: TK.accentSoft });
+    r.dataset.period = d;
+    svg.appendChild(r);
   });
   svg.appendChild(axes(dates, ticks, yOf, (v) => String(Math.round(v * 10) / 10)));
 
@@ -492,6 +499,7 @@ export default {
     function weightLike(read, unit, decimals, titleText, capText, goalKey) {
       const gap = goalKey ? goalGaps(ctx.profile, state.allMetrics).find((x) => x.key === goalKey) : null;
       const dates = dateRange(state.from, state.to);
+      const marked = new Set(goalKey === 'weightKg' && ctx.profile.trackPeriod ? state.days.filter((d) => d.period).map((d) => d.date) : []);
       const series = ['gym', 'home'].map((k) => ({
         key: k, label: SOURCES[k], color: SERIES_COLOR[k], points: pointsOf(k, read),
       }));
@@ -505,7 +513,7 @@ export default {
           '這段區間兩台機器都沒有資料，沒有線可以畫。先去「身體」記一次量測。'));
         return box;
       }
-      box.appendChild(lineChart({ dates, series: used, unit, decimals, goal: gap ? gap.goal : null }));
+      box.appendChild(lineChart({ dates, series: used, unit, decimals, goal: gap ? gap.goal : null, marked }));
       if (gap) {
         box.appendChild(E('p', { dataset: { goalGap: goalKey }, style: { fontSize: '14px', lineHeight: '1.8', color: TK.ink, padding: '8px 0 0' } },
           `目標 ${gap.goal} ${unit}，${gap.text}` + (gap.now === null ? '。' : `（${machineName(ctx.profile, gap.source)} ${gap.date.slice(5)} 量到 ${gap.now} ${unit}）。`)
@@ -521,6 +529,7 @@ export default {
           pair: s.hasLine,
         });
       });
+      if (marked.size) keys.push({ swatch: TK.accentSoft, label: '生理期，體重可能因為水分偏高', block: true });
       box.appendChild(legend(keys));
       used.forEach((s) => {
         const n = s.points.length;

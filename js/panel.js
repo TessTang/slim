@@ -44,7 +44,10 @@ const unitWord = (item) => (item.unit === 'g' ? 'g' : (item.servingLabel || '份
 
 export function dietCsv(days) {
   const rows = [];
+  // 有標過生理期才多一欄；那天沒有記食物也要留一列，不然標記會不見。
+  const marked = (days || []).some((d) => d.period);
   for (const day of days || []) {
+    const before = rows.length;
     for (const meal of MEALS) {
       for (const item of (day.meals && day.meals[meal.key]) || []) {
         rows.push([
@@ -52,11 +55,13 @@ export function dietCsv(days) {
           item.kcal, item.protein, item.fat, item.carb,
           ...EXTRA_KEYS.map((k) => (item[k] == null ? '' : item[k])),
           SOURCE_LABEL[item.source] || item.source || '',
+          ...(marked ? [day.period ? '是' : ''] : []),
         ]);
       }
     }
+    if (day.period && rows.length === before) rows.push([day.date, ...Array(DIET_HEADER.length - 1).fill(''), '是']);
   }
-  return toCsv(DIET_HEADER, rows);
+  return toCsv(marked ? DIET_HEADER.concat('生理期') : DIET_HEADER, rows);
 }
 
 const BODY_HEADER = [
