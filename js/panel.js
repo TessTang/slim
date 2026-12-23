@@ -5,6 +5,7 @@
 import { MEALS, SOURCES } from './schema.js';
 import { el, clear, toast } from './ui.js';
 import { createLocalStore } from './store.js';
+import { checkRestore } from './backup.js';
 import {
   FIRESTORE_RULES, RULES_WHERE, RULES_WHY, firestoreGuidance, isQuietReason,
 } from './fberrors.js';
@@ -93,23 +94,22 @@ export const backupName = (kind, now) => (kind === 'json'
 
 // ---- Profile 的目標設定 ----
 
-// optional 的欄位可以留白（存成 null）。身高與年齡是 2026-12-08 從原始碼拿掉的個人資料，
-// 沒填也要能存其他目標，所以不能跟著走「不能留空」那條。
+// optional 的欄位可以留白（存成 null＝沒有設目標，畫面只顯示吃了多少）。
 const GOAL_FIELDS = [
   { key: 'heightCm', label: '身高', unit: 'cm', step: 0.5, min: 80, max: 250, optional: true },
   { key: 'age', label: '年齡', unit: '歲', step: 1, min: 10, max: 120, optional: true, int: true },
-  { key: 'proteinTargetG', label: '蛋白目標', unit: 'g', step: 1, min: 0, max: 400 },
-  { key: 'kcalTargetBase', label: '熱量基礎上限', unit: 'kcal', step: 10, min: 0, max: 6000 },
+  { key: 'proteinTargetG', label: '蛋白目標', unit: 'g', step: 1, min: 0, max: 400, optional: true },
+  { key: 'kcalTargetBase', label: '熱量基礎上限', unit: 'kcal', step: 10, min: 0, max: 6000, optional: true },
   { key: 'kcalFloor', label: '最低攝取', unit: 'kcal', step: 10, min: 0, max: 4000, optional: true },
   // 脂肪現在是推導值（碳水區間吃剩的那塊），唯一還能設的只有這條最低攝取線。
   { key: 'fatFloorG', label: '脂肪最低', unit: 'g', step: 1, min: 0, max: 300, optional: true },
   // 碳水正常區間＝熱量上限的 carbPctLo%~carbPctHi%，兩端都算不正常。
-  { key: 'carbPctLo', label: '碳水下界 %', unit: '%', step: 1, min: 0, max: 100 },
-  { key: 'carbPctHi', label: '碳水上界 %', unit: '%', step: 1, min: 0, max: 100 },
-  { key: 'waterTargetMl', label: '飲水目標', unit: 'ml', step: 100, min: 0, max: 8000 },
+  { key: 'carbPctLo', label: '碳水下界 %', unit: '%', step: 1, min: 0, max: 100, optional: true },
+  { key: 'carbPctHi', label: '碳水上界 %', unit: '%', step: 1, min: 0, max: 100, optional: true },
+  { key: 'waterTargetMl', label: '飲水目標', unit: 'ml', step: 100, min: 0, max: 8000, optional: true },
   { key: 'dayRolloverHour', label: '換日時間', unit: '點', step: 1, min: 0, max: 23 },
-  { key: 'goalWeightKg', label: '目標體重', unit: 'kg', step: 0.1, min: 0, max: 200 },
-  { key: 'goalBodyFatPct', label: '目標體脂率', unit: '%', step: 0.1, min: 0, max: 70 },
+  { key: 'goalWeightKg', label: '目標體重', unit: 'kg', step: 0.1, min: 0, max: 200, optional: true },
+  { key: 'goalBodyFatPct', label: '目標體脂率', unit: '%', step: 0.1, min: 0, max: 70, optional: true },
 ];
 
 export function parseGoals(draft) {
@@ -368,14 +368,34 @@ export function openPanel(ctx) {
     },
   });
 
+  // 寫完再從資料庫讀一次，跟檔案逐筆比。離線時寫入還在排隊，讀不到伺服器，就老實說還沒核對。
+  let verdict = null;
+  async function verifyRestore(data) {
+    let after;
+    try {
+      after = await store.strict.exportAll();
+    } catch (err) {
+      return { ok: false, text: `已經寫入，但現在沒辦法讀回來核對。連上線之後再匯入一次就會核對。${(err && err.message) || err}` };
+    }
+    const r = checkRestore(data, after);
+    const c = `食物 ${r.counts.foods} 筆、每日紀錄 ${r.counts.days} 天、量測 ${r.counts.metrics} 筆`;
+    return r.ok ? { ok: true, text: `已寫入並核對：${c}，都跟檔案一樣` }
+      : { ok: false, text: `寫入後核對不符：${r.problems.join('；')}` };
+  }
+
   function importSection() {
     if (!pending) {
-      return el('div', { class: 'panel-btns' },
-        el('button', {
-          type: 'button', class: 'btn', dataset: { testid: 'panel-import' },
-          onclick: () => fileInput.click(),
-        }, '匯入 JSON'),
-        fileInput);
+      return el('div', null,
+        el('div', { class: 'panel-btns' },
+          el('button', {
+            type: 'button', class: 'btn', dataset: { testid: 'panel-import' },
+            onclick: () => fileInput.click(),
+          }, '匯入 JSON'),
+          fileInput),
+        verdict ? el('p', {
+          class: 'panel-note', dataset: { testid: 'restore-verdict' },
+          style: verdict.ok ? null : { color: 'var(--alert-ink)' },
+        }, verdict.text) : null);
     }
     const c = pending.counts;
     return el('div', { class: 'panel-confirm', dataset: { testid: 'panel-import-confirm' } },
@@ -388,12 +408,13 @@ export function openPanel(ctx) {
           onclick: async (ev) => {
             ev.target.disabled = true;
             try {
-              const done = await store.strict.importAll(pending.data);
+              await store.strict.importAll(pending.data);
+              verdict = await verifyRestore(pending.data);
               pending = null;
               profile = await store.strict.getProfile();
-                profileUnread = false;
+              profileUnread = false;
               for (const f of GOAL_FIELDS) draft[f.key] = String(profile[f.key] ?? '');
-              toast(`已寫入食物 ${done.foods} 筆、${done.days} 天、量測 ${done.metrics} 筆`, 'info');
+              toast(verdict.text, verdict.ok ? 'info' : 'alert');
               if (typeof ctx.onImported === 'function') ctx.onImported(profile);
               render();
             } catch (err) {
@@ -470,12 +491,13 @@ export function openPanel(ctx) {
             onclick: async (ev) => {
               ev.target.disabled = true;
               try {
-                const done = await store.strict.importAll(uploadPending.dump);
+                await store.strict.importAll(uploadPending.dump);
+                verdict = await verifyRestore(uploadPending.dump);
                 uploadPending = null;
                 profile = await store.strict.getProfile();
                 profileUnread = false;
                 for (const f of GOAL_FIELDS) draft[f.key] = String(profile[f.key] ?? '');
-                toast(`已上傳食物 ${done.foods} 筆、${done.days} 天、量測 ${done.metrics} 筆`, 'info');
+                toast(verdict.text, verdict.ok ? 'info' : 'alert');
                 if (typeof ctx.onImported === 'function') ctx.onImported(profile);
                 render();
               } catch (err) {
@@ -557,7 +579,6 @@ export function openPanel(ctx) {
         el('input', {
           id: `panel-${f.key}`, type: 'number', inputmode: 'decimal',
           step: String(f.step), min: String(f.min), max: String(f.max),
-          // 哪幾欄可以留白要看得出來：目標體重與目標體脂率是必填，留空按「存」會被擋下。
           class: 'mono', value: draft[f.key], placeholder: f.optional ? '沒填也可以' : '必填',
           dataset: { testid: `goal-${f.key}` },
           oninput: (ev) => { draft[f.key] = ev.target.value; },
