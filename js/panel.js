@@ -18,8 +18,7 @@ import { mountMachines } from './panel-machines.js';
 import { mountGirths } from './panel-girths.js';
 import { mountBar } from './panel-bar.js';
 import { openBadge, badgeName, cleanNickname, NAME_MAX } from './badge.js';
-import { keyStore, cleanKey, maskKey, testKey } from './own-key.js';
-import { AI_MODELS } from './ai-prompts.js';
+import { PROVIDERS, AUTO, keyStore, cleanConfig, maskKey, modelWord, testKey, listModels } from './own-key.js';
 import { usedParts, girthOf } from './girths.js';
 import { periodDates, migrated, periodsOf, flaggedRuns, mergeRuns } from './period.js';
 import {
@@ -613,54 +612,88 @@ export function openPanel(ctx) {
         }, '看我的識別證')));
   }
 
-  // ---- 我的 Gemini 金鑰（只存在這台裝置）----
+  // ---- 我的 AI 金鑰（只存在這台裝置）----
   const keys = keyStore(store.user && store.user.uid);
-  let keyDraft = null;    // null＝沒在改
+  let keyDraft = null;    // null＝沒在改；{ provider, key, model }
   let keyBusy = false;
+  let keyModels = null;   // 「列出全部」查回來的 { provider, ids }
+  const startDraft = () => { const have = keys.get(); return have ? { provider: have.provider, key: '', model: have.model } : { provider: '', key: '', model: '' }; };
+  const editKey = (change) => { keyDraft = keyDraft || startDraft(); change(keyDraft); };
+  const keyChanged = () => {
+    if (!keyDraft) return false;
+    const have = keys.get() || { provider: '', model: '' };
+    return keyDraft.key.trim() !== '' || keyDraft.provider !== have.provider || keyDraft.model !== have.model;
+  };
   function saveKey() {
-    const r = cleanKey(keyDraft);
+    const r = cleanConfig(keyDraft, keys.get());
     if (r.error) { bar.fail(r.error, ''); return false; }
-    if (!r.key) { keyDraft = null; render(); return true; }
-    try { keys.set(r.key); } catch (err) { bar.fail(`這台裝置存不進去（可能是無痕模式）。${(err && err.message) || err}`, ''); return false; }
+    try { keys.set(r.config); } catch (err) { bar.fail(`這台裝置存不進去（可能是無痕模式）。${(err && err.message) || err}`, ''); return false; }
     keyDraft = null;
     render();
-    bar.saved('已儲存在這台裝置。之後問 AI 會先用你的金鑰');
+    bar.saved(`已儲存在這台裝置。之後問 AI 會先用你的 ${PROVIDERS[r.config.provider].label} 金鑰`);
     return true;
   }
   function keySection() {
     const have = keys.get();
     const note = keys.note();
-    bar.edit('key', { changed: () => keyDraft !== null && keyDraft.trim() !== '', save: saveKey, cancel: () => { keyDraft = null; render(); }, ids: ['key-cancel', 'key-save'] });
+    const d = keyDraft || startDraft();
+    const p = PROVIDERS[d.provider] || null;
+    bar.edit('key', { changed: keyChanged, save: saveKey, cancel: () => { keyDraft = null; render(); }, ids: ['key-cancel', 'key-save'] });
     const btn = (text, testid, onclick, cls = 'btn') => el('button', { type: 'button', class: cls, disabled: keyBusy, dataset: { testid }, onclick }, text);
-    return sec('我的 Gemini 金鑰', '共用的 AI 額度是大家一起用的，常常排不到。填了自己的金鑰，就先用你自己的額度；你的用完了，會自動改用共用的，並告訴你。',
-      el('div', { class: 'panel-line' }, el('span', null, '目前'), el('span', { dataset: { testid: 'key-state' } }, have ? `用你的金鑰 ${maskKey(have)}` : '用共用額度')),
+    const opt = (value, text, on) => el('option', { value, selected: on ? 'selected' : null }, text);
+    // 模型清單：內建的幾顆，加上「列出全部」查回來的，加上現在存著的那一顆（清單上沒有也要看得到）。
+    const more = p && keyModels && keyModels.provider === d.provider ? keyModels.ids : [];
+    const known = p ? p.models.map(([id]) => id) : [];
+    const extra = [...new Set([...more, d.model].filter((id) => id && !known.includes(id)))];
+    const provider = el('select', {
+      id: 'panel-key-provider', class: 'sunk-input key-select', dataset: { testid: 'key-provider' },
+      onchange: (ev) => { editKey((x) => { x.provider = ev.target.value; x.model = (PROVIDERS[x.provider] || {}).initial || ''; x.key = ''; }); render(); },
+    }, opt('', '請選擇', !d.provider), ...Object.entries(PROVIDERS).map(([id, x]) => opt(id, x.label, d.provider === id)));
+    const model = p ? el('select', {
+      id: 'panel-key-model', class: 'sunk-input key-select', dataset: { testid: 'key-model' },
+      onchange: (ev) => { editKey((x) => { x.model = ev.target.value; }); bar.refresh(); },
+    }, p.pick ? opt('', '請選一顆', !d.model) : null,
+    ...p.models.map(([id, hint]) => opt(id, id === AUTO ? hint : `${id}（${hint}）`, d.model === id)),
+    ...extra.map((id) => opt(id, id, d.model === id))) : null;
+    const field = (forId, label, input) => el('div', { class: 'panel-field key-field' }, el('label', { for: forId }, label), input);
+    return sec('我的 AI 金鑰', '共用的 AI 額度是大家一起用的，常常排不到。選一家、貼上自己的金鑰，就先用你自己的額度；你的不能用了，會自動改用共用的，並告訴你。',
+      el('div', { class: 'panel-line key-now' }, el('span', null, '目前'), el('span', { dataset: { testid: 'key-state' } },
+        have ? `${PROVIDERS[have.provider].label} ${maskKey(have.key)}，模型 ${modelWord(have)}` : '用共用額度')),
       note && have ? el('div', { class: 'recap-tip', dataset: { testid: 'key-note' } }, `上次（${note.at.slice(5, 10).replace('-', '/')}）：${note.text}`) : null,
-      el('div', { class: 'panel-field' },
-        el('label', { for: 'panel-key' }, have ? '換一把' : '貼上金鑰'),
-        el('span', { class: 'panel-input' }, el('input', {
-          id: 'panel-key', type: 'password', class: 'sunk-input is-text', autocomplete: 'off', spellcheck: 'false', value: keyDraft || '',
-          placeholder: 'AIza…', dataset: { testid: 'key-input' },
-          oninput: (ev) => { keyDraft = ev.target.value; bar.refresh(); },
-        }))),
+      field('panel-key-provider', '哪一家', provider),
+      p ? field('panel-key', have && have.provider === d.provider ? '換一把（不換就留空）' : '貼上金鑰', el('input', {
+        id: 'panel-key', type: 'password', class: 'sunk-input key-select', autocomplete: 'off', spellcheck: 'false', value: d.key,
+        placeholder: '貼在這裡', dataset: { testid: 'key-input' },
+        oninput: (ev) => { editKey((x) => { x.key = ev.target.value; }); bar.refresh(); },
+      })) : null,
+      p ? field('panel-key-model', '模型', model) : null,
+      p ? el('p', { class: 'panel-note', dataset: { testid: 'key-how' } }, el('b', null, `${p.free}。`), '金鑰在這裡申請：',
+        el('a', { class: 'key-link', href: p.keyUrl, target: '_blank', rel: 'noopener' }, p.keyUrl.replace('https://', '')), '。', p.keyHow) : null,
       have ? el('div', { class: 'panel-btns is-two' },
         btn(keyBusy ? '測試中' : '測試金鑰', 'key-test', async () => {
           keyBusy = true; render();
-          const r = await testKey(have, AI_MODELS[0]);
+          const r = await testKey(have);
           keyBusy = false; render();
           if (r.ok) bar.saved(r.text); else bar.fail(r.text, '');
         }),
         btn('清除金鑰', 'key-clear', () => {
           try { keys.set(null); } catch (err) { bar.fail(err); return; }
-          keyDraft = null; render();
+          keyDraft = null; keyModels = null; render();
           bar.saved('已清除，之後用共用額度');
         })) : null,
-      el('details', { class: 'fb-fold key-fold' },
-        el('summary', null, '怎麼拿到金鑰（免費，約 1 分鐘）'),
-        el('ol', { class: 'box-list' },
-          el('li', null, '打開 ', el('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'aistudio.google.com/apikey'), '，用 Google 帳號登入。'),
-          el('li', null, '按「Create API key」（建立 API 金鑰）。'),
-          el('li', null, '複製那一長串，貼到上面，按「儲存」。'))),
-      el('p', { class: 'panel-note is-mute' }, '金鑰只存在這台裝置，不會上傳、不在備份檔裡，站長也看不到。換手機或換瀏覽器要再貼一次。不要在別人也會用的電腦上填。用自己的金鑰時，照片和文字是用你的金鑰直接送到 Google。'));
+      have && !PROVIDERS[have.provider].noList && d.provider === have.provider ? el('div', { class: 'panel-btns' },
+        btn(keyBusy ? '讀取中' : '列出這把金鑰能用的全部模型', 'key-list', async () => {
+          keyBusy = true; render();
+          try {
+            keyModels = { provider: have.provider, ids: await listModels(have) };
+            keyBusy = false; render();
+            bar.saved(`找到 ${keyModels.ids.length} 顆，可以在「模型」那一格選`);
+          } catch (err) {
+            keyBusy = false; render();
+            bar.fail(`清單讀不到。${(err && err.message) || err}`, '');
+          }
+        })) : null,
+      el('p', { class: 'panel-note is-mute' }, '金鑰只存在這台裝置，不會上傳、不在備份檔裡，站長也看不到。換手機或換瀏覽器要再貼一次。不要在別人也會用的電腦上填。建議到那一家的後台設定用量上限。用自己的金鑰時，照片和文字是直接送到你選的那一家。'));
   }
 
   // ---- 成員名單（只有管理者看得到）----

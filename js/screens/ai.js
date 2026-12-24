@@ -28,7 +28,7 @@ import {
   aiJob, aiResult, setAiResult, startAiJob, clearAiJobError, onAiJobChange,
 } from '../ai-job.js';
 import { readInlinePart, UNREADABLE, BAD_FORMAT } from '../image-shrink.js';
-import { keyStore, askDirect, ownKeyFirst } from '../own-key.js';
+import { keyStore, askOwn, ownKeyFirst, modelsFor } from '../own-key.js';
 
 // 排隊時依序往下換的模型鏈：第一顆是主力，後面幾顆是「那顆塞車時換一條隊伍」。
 // 三條 API 路共用同一條鏈。要加減次數就改這個陣列，別處一個字都不用動。
@@ -434,8 +434,8 @@ export default {
 
       // 排隊類才換下一顆，判準與整條鏈都在 ai-prompts.js（測得到的地方）。
       // parts 刻意在外面算好：換模型不該把照片重新縮一次、重新 base64 一次。
-      const chain = send => askWithRetry(timed(send), {
-        models: AI_MODELS,
+      const chain = (send, models = AI_MODELS) => askWithRetry(timed(send), {
+        models,
         setNote: setNote || (() => {}),
         note: RETRY_NOTE,
         waitMs: RETRY_WAIT_MS,
@@ -444,12 +444,12 @@ export default {
         await loadShared();
         return chain(async modelName => (await buildModel(modelName).generateContent([prompt, ...parts])).response.text());
       };
-      // 在設定填了自己的金鑰：先用自己的額度。用完或不能用就改用共用的，並講出來（own-key.js）。
+      // 在設定填了自己的金鑰：先用自己的額度，問他選的那一家。用完或不能用就改用共用的，並講出來（own-key.js）。
       const keys = keyStore(ctx.store.user && ctx.store.user.uid);
-      const key = keys.get();
+      const config = keys.get();
       const answer = await ownKeyFirst({
-        key,
-        direct: () => chain(modelName => askDirect({ key, model: modelName, prompt, parts, schema })),
+        config,
+        direct: () => chain(modelName => askOwn({ config, model: modelName, prompt, parts, schema }), modelsFor(config)),
         shared,
         onFallback: (why) => {
           keys.setNote({ at: new Date().toISOString(), kind: why.kind, text: why.text });
