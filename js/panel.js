@@ -18,6 +18,8 @@ import { mountMachines } from './panel-machines.js';
 import { mountGirths } from './panel-girths.js';
 import { mountBar } from './panel-bar.js';
 import { openBadge, badgeName, cleanNickname, NAME_MAX } from './badge.js';
+import { keyStore, cleanKey, maskKey, testKey } from './own-key.js';
+import { AI_MODELS } from './ai-prompts.js';
 import { usedParts, girthOf } from './girths.js';
 import { periodDates, migrated, periodsOf, flaggedRuns, mergeRuns } from './period.js';
 import {
@@ -611,6 +613,56 @@ export function openPanel(ctx) {
         }, '看我的識別證')));
   }
 
+  // ---- 我的 Gemini 金鑰（只存在這台裝置）----
+  const keys = keyStore(store.user && store.user.uid);
+  let keyDraft = null;    // null＝沒在改
+  let keyBusy = false;
+  function saveKey() {
+    const r = cleanKey(keyDraft);
+    if (r.error) { bar.fail(r.error, ''); return false; }
+    if (!r.key) { keyDraft = null; render(); return true; }
+    try { keys.set(r.key); } catch (err) { bar.fail(`這台裝置存不進去（可能是無痕模式）。${(err && err.message) || err}`, ''); return false; }
+    keyDraft = null;
+    render();
+    bar.saved('已儲存在這台裝置。之後問 AI 會先用你的金鑰');
+    return true;
+  }
+  function keySection() {
+    const have = keys.get();
+    const note = keys.note();
+    bar.edit('key', { changed: () => keyDraft !== null && keyDraft.trim() !== '', save: saveKey, cancel: () => { keyDraft = null; render(); }, ids: ['key-cancel', 'key-save'] });
+    const btn = (text, testid, onclick, cls = 'btn') => el('button', { type: 'button', class: cls, disabled: keyBusy, dataset: { testid }, onclick }, text);
+    return sec('我的 Gemini 金鑰', '共用的 AI 額度是大家一起用的，常常排不到。填了自己的金鑰，就先用你自己的額度；你的用完了，會自動改用共用的，並告訴你。',
+      el('div', { class: 'panel-line' }, el('span', null, '目前'), el('span', { dataset: { testid: 'key-state' } }, have ? `用你的金鑰 ${maskKey(have)}` : '用共用額度')),
+      note && have ? el('div', { class: 'recap-tip', dataset: { testid: 'key-note' } }, `上次（${note.at.slice(5, 10).replace('-', '/')}）：${note.text}`) : null,
+      el('div', { class: 'panel-field' },
+        el('label', { for: 'panel-key' }, have ? '換一把' : '貼上金鑰'),
+        el('span', { class: 'panel-input' }, el('input', {
+          id: 'panel-key', type: 'password', class: 'sunk-input is-text', autocomplete: 'off', spellcheck: 'false', value: keyDraft || '',
+          placeholder: 'AIza…', dataset: { testid: 'key-input' },
+          oninput: (ev) => { keyDraft = ev.target.value; bar.refresh(); },
+        }))),
+      have ? el('div', { class: 'panel-btns is-two' },
+        btn(keyBusy ? '測試中' : '測試金鑰', 'key-test', async () => {
+          keyBusy = true; render();
+          const r = await testKey(have, AI_MODELS[0]);
+          keyBusy = false; render();
+          if (r.ok) bar.saved(r.text); else bar.fail(r.text, '');
+        }),
+        btn('清除金鑰', 'key-clear', () => {
+          try { keys.set(null); } catch (err) { bar.fail(err); return; }
+          keyDraft = null; render();
+          bar.saved('已清除，之後用共用額度');
+        })) : null,
+      el('details', { class: 'fb-fold key-fold' },
+        el('summary', null, '怎麼拿到金鑰（免費，約 1 分鐘）'),
+        el('ol', { class: 'box-list' },
+          el('li', null, '打開 ', el('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'aistudio.google.com/apikey'), '，用 Google 帳號登入。'),
+          el('li', null, '按「Create API key」（建立 API 金鑰）。'),
+          el('li', null, '複製那一長串，貼到上面，按「儲存」。'))),
+      el('p', { class: 'panel-note is-mute' }, '金鑰只存在這台裝置，不會上傳、不在備份檔裡，站長也看不到。換手機或換瀏覽器要再貼一次。不要在別人也會用的電腦上填。用自己的金鑰時，照片和文字是用你的金鑰直接送到 Google。'));
+  }
+
   // ---- 成員名單（只有管理者看得到）----
   let members = null;      // null＝還沒讀到
   let membersError = '';
@@ -752,7 +804,7 @@ export function openPanel(ctx) {
   function render() {
     const keep = body.scrollTop;
     clear(account);
-    for (const x of [nameSection(), modeSection(), membersSection(), uploadSection(), backupSection(), deleteSection()]) if (x) account.appendChild(x);
+    for (const x of [nameSection(), keySection(), modeSection(), membersSection(), uploadSection(), backupSection(), deleteSection()]) if (x) account.appendChild(x);
     body.scrollTop = keep;
   }
 

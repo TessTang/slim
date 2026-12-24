@@ -1144,6 +1144,13 @@ export const AI_OPTIONS = { useLimitedUseAppCheckTokens: true };
 
 export const NO_APP_CODE = 'slim/no-firebase-app';
 
+export const AI_MODELS = [
+  'gemini-4-hydrogen',   // 規格 §4.2c 選定的主力，官方 get-started 範例用的就是它
+  'gemini-helium',       // 2026-12-18 發布，定位與 hydrogen 同級（當時規格書還沒收錄）
+  'gemini-3.8-flash',    // 前一代 Flash，規格 §4.2c 本來就指定的備援
+  'gemini-3.5-flash-lite', // 最後一顆：輕量、品質最低，但有答案勝過沒答案
+];
+
 // 單次請求總大小上限 20MB（規格 §4.5）。
 // 那頁講的「圖片會被縮到最大 3072×3072」是 **Google 後端**的處理，不是這邊做的事——
 // 上傳那段頻寬還是手機這端在付，所以送出前自己先縮一次（image-shrink.js）。

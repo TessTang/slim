@@ -22,12 +22,13 @@ import {
   isFoodLabelReply, payloadToFoods, estimateFoodsPlan,
   foodLabelResponseSchema, mealEstimateResponseSchema,
   dataUrlToInline, inlineBudgetError, inlineBytes, classifyAiError, askWithRetry,
-  NO_APP_CODE, MAX_INLINE_BYTES, AI_OPTIONS,
+  NO_APP_CODE, MAX_INLINE_BYTES, AI_OPTIONS, AI_MODELS,
 } from '../ai-prompts.js';
 import {
   aiJob, aiResult, setAiResult, startAiJob, clearAiJobError, onAiJobChange,
 } from '../ai-job.js';
 import { readInlinePart, UNREADABLE, BAD_FORMAT } from '../image-shrink.js';
+import { keyStore, askDirect, ownKeyFirst } from '../own-key.js';
 
 // 排隊時依序往下換的模型鏈：第一顆是主力，後面幾顆是「那顆塞車時換一條隊伍」。
 // 三條 API 路共用同一條鏈。要加減次數就改這個陣列，別處一個字都不用動。
@@ -39,12 +40,6 @@ import { readInlinePart, UNREADABLE, BAD_FORMAT } from '../image-shrink.js';
 // 順序是「品質由高往低」：排不到隊的時候，一個粗一點的估算遠好過一句「沒排到」。
 // ⚠️ 官方沒說過哪顆比較不會過載（查過，一句都沒有），所以「換一顆會比較好排」是
 // 假設不是保證；真正的證據只能從她下次的 HAR 來。
-const AI_MODELS = [
-  'gemini-4-hydrogen',   // 規格 §4.2c 選定的主力，官方 get-started 範例用的就是它
-  'gemini-helium',       // 2026-12-18 發布，定位與 hydrogen 同級（當時規格書還沒收錄）
-  'gemini-3.8-flash',    // 前一代 Flash，規格 §4.2c 本來就指定的備援
-  'gemini-3.5-flash-lite', // 最後一顆：輕量、品質最低，但有答案勝過沒答案
-];
 // 一張營養標示正面加背面就夠了，第三張留給「一次拍到兩個商品」。
 const MAX_LABEL_PHOTOS = 3;
 // 排到隊尾時換下一顆再送，中間等這麼久。
@@ -390,24 +385,28 @@ export default {
       const tooBig = inlineBudgetError(parts, MAX_INLINE_BYTES);
       if (tooBig) throw new Error(tooBig);
 
-      const fb = await import('../firebase.js');
-      const hand = await fb.loadAi();
-      if (!hand) {
-        const err = new Error('沒有可用的 Firebase app');
-        err.code = NO_APP_CODE;
-        throw err;
-      }
-      const { ai, app } = hand;
+      // 共用額度那條路要用到 Firebase。自己的金鑰那條不用，所以等真的要走共用時才載入。
+      let hand = null;
+      const loadShared = async () => {
+        if (hand) return;
+        const fb = await import('../firebase.js');
+        hand = await fb.loadAi();
+        if (!hand) {
+          const err = new Error('沒有可用的 Firebase app');
+          err.code = NO_APP_CODE;
+          throw err;
+        }
+      };
       // 每一次送出都重建一顆 model：換模型就是換這個字串，而建構不碰網路，很便宜。
-      const buildModel = modelName => ai.getGenerativeModel(
+      const buildModel = modelName => hand.ai.getGenerativeModel(
         // AI_OPTIONS 帶的 useLimitedUseAppCheckTokens 不是可有可無：少了它一律 401（見那邊的註解）。
-        ai.getAI(app, { backend: new ai.GoogleAIBackend(), ...AI_OPTIONS }),
+        hand.ai.getAI(hand.app, { backend: new hand.ai.GoogleAIBackend(), ...AI_OPTIONS }),
         {
           model: modelName,
           // 13.2.0 實測：設了 responseSchema 而 mime 不是 application/json，建構 model
           // 當場就擲 AIError(unsupported)。兩個要一起給，也要一起不給。
           generationConfig: schema
-            ? { responseMimeType: 'application/json', responseSchema: schema(ai.Schema) }
+            ? { responseMimeType: 'application/json', responseSchema: schema(hand.ai.Schema) }
             : {},
         },
       );
@@ -418,11 +417,11 @@ export default {
       //
       // modelName 由 askWithRetry 給（第幾次用哪一顆是那邊的事）。它也掛到錯誤上：
       // 下次抓 HAR 時「是哪一顆塞的」就不必靠猜。
-      const once = async (modelName) => {
+      // send 是「用哪一條路送」：共用額度走 Firebase，自己的金鑰直接問 Google。兩條路記的線索一樣。
+      const timed = send => async (modelName) => {
         const startedAt = Date.now();
         try {
-          const res = await buildModel(modelName).generateContent([prompt, ...parts]);
-          return res.response.text();
+          return await send(modelName);
         } catch (err) {
           if (err && typeof err === 'object') {
             err.sentBytes = inlineBytes(parts);
@@ -435,12 +434,30 @@ export default {
 
       // 排隊類才換下一顆，判準與整條鏈都在 ai-prompts.js（測得到的地方）。
       // parts 刻意在外面算好：換模型不該把照片重新縮一次、重新 base64 一次。
-      return askWithRetry(once, {
+      const chain = send => askWithRetry(timed(send), {
         models: AI_MODELS,
         setNote: setNote || (() => {}),
         note: RETRY_NOTE,
         waitMs: RETRY_WAIT_MS,
       });
+      const shared = async () => {
+        await loadShared();
+        return chain(async modelName => (await buildModel(modelName).generateContent([prompt, ...parts])).response.text());
+      };
+      // 在設定填了自己的金鑰：先用自己的額度。用完或不能用就改用共用的，並講出來（own-key.js）。
+      const keys = keyStore(ctx.store.user && ctx.store.user.uid);
+      const key = keys.get();
+      const answer = await ownKeyFirst({
+        key,
+        direct: () => chain(modelName => askDirect({ key, model: modelName, prompt, parts, schema })),
+        shared,
+        onFallback: (why) => {
+          keys.setNote({ at: new Date().toISOString(), kind: why.kind, text: why.text });
+          toast(why.text, 'alert');
+          if (setNote) setNote(why.text);
+        },
+      });
+      return answer;
     }
 
     // 三條路共用的外殼：擋連按、清掉上一次的錯、失敗一律走 classifyAiError。

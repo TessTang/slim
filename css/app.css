@@ -994,3 +994,7 @@ table.data.ref.is-grid th, table.data.ref.is-grid td { padding-left: 5px; paddin
 .badge-arrow { display: inline-block; margin-right: 8px; font-weight: 700; animation: badge-bob 1.2s ease-in-out infinite; }
 @keyframes badge-bob { 50% { transform: translateY(5px); } }
 @media (prefers-reduced-motion: reduce) { .badge-arrow { animation: none; } .badge-root { transition: none; } }
+
+/* 設定頁：我的 Gemini 金鑰 */
+.key-fold summary { display: flex; align-items: center; min-height: var(--tap-min); }
+.key-fold a { display: inline-block; padding: 12px 0; color: var(--accent-ink); font-weight: 700; word-break: break-all; }
