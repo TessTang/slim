@@ -194,6 +194,7 @@ function openDataPanel() {
       renderChrome();
       mountScreen();
     },
+    onKeyChanged: () => { if (app.screenId === 'ai') mountScreen(); },
     onAuthChanged: () => { markSignIn(); location.reload(); },
   });
 }

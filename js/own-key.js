@@ -57,6 +57,23 @@ export const PROVIDERS = {
 };
 export const providerOf = (id) => PROVIDERS[id] || null;
 
+// 畫面上要講「按下去會送到哪裡」。有填自己的金鑰就講那一家，不可以還寫 Google。
+//   to    接在「會」後面：送到誰那裡
+//   whose 那邊怎麼處理內容
+// 自己的金鑰不能用時會改用共用額度，那一次是送到 Google——這句一定要講，不然就是說謊。
+const SHARED_TERMS = '免費方案的內容 Google 可能用於改善產品並經人工審閱。';
+export function destinationOf(config) {
+  const p = config && providerOf(config.provider);
+  if (!p) return { own: false, name: 'Google', to: '送到 Google 的 Gemini', whose: `而${SHARED_TERMS}` };
+  const relay = config.provider === 'openrouter' ? '（OpenRouter 會再轉給實際回答的那家模型）' : '';
+  return {
+    own: true,
+    name: p.label,
+    to: `用你自己的金鑰，直接送到 ${p.label}${relay}`,
+    whose: `${p.label} 怎麼處理內容，依你在那邊的帳號條款。你的金鑰不能用的時候，那一次會改送到共用的 Google Gemini（${SHARED_TERMS.replace('。', '')}）。`,
+  };
+}
+
 // 貼上的東西整理一下。金鑰沒有空白；太短的一定是貼錯。
 export function cleanKey(text) {
   const t = String(text || '').trim();

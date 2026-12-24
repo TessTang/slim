@@ -28,7 +28,7 @@ import {
   aiJob, aiResult, setAiResult, startAiJob, clearAiJobError, onAiJobChange,
 } from '../ai-job.js';
 import { readInlinePart, UNREADABLE, BAD_FORMAT } from '../image-shrink.js';
-import { keyStore, askOwn, ownKeyFirst, modelsFor } from '../own-key.js';
+import { keyStore, askOwn, ownKeyFirst, modelsFor, destinationOf } from '../own-key.js';
 
 // 排隊時依序往下換的模型鏈：第一顆是主力，後面幾顆是「那顆塞車時換一條隊伍」。
 // 三條 API 路共用同一條鏈。要加減次數就改這個陣列，別處一個字都不用動。
@@ -367,6 +367,9 @@ export default {
     // 照片只在這裡變成 base64，進這一次請求，然後連同 data URL 一起被丟掉。
     // 縮圖與讀檔都在 readInlinePart 裡（那邊才測得到接線）；這裡只負責
     // 把它回報的 code 換成「哪一張、怎麼了」——只有這裡知道檔名。
+    // 按下去會送到哪一家：有填自己的金鑰就是那一家，沒有就是共用的 Google Gemini。每次畫都重讀，設定改了馬上跟著變。
+    const where = () => destinationOf(keyStore(ctx.store.user && ctx.store.user.uid).get());
+
     async function fileToInline(file) {
       try {
         return await readInlinePart(file, dataUrlToInline);
@@ -574,7 +577,7 @@ export default {
     async function askReport() {
       if (reportNeedsConsent(ctx.profile, withPeriod())) {
         const period = withPeriod();
-        if (!(await askReportConsent(period))) return undefined;
+        if (!(await askReportConsent(period, where()))) return undefined;
         const patch = reportConsentPatch(ctx.profile, period);
         ctx.profile = { ...ctx.profile, ...patch };
         // 沒存成功只是下次會再問一次，這次已經同意了。
@@ -1167,12 +1170,12 @@ export default {
       // 寫一句通用的就一定有一種情況是說謊（契約 §8）。
       pad.appendChild(el('div', { class: 'ai-note', id: 'ai-est-privacy' },
         st.photos.length
-          ? '請不要拍到人臉或文件。按下去這幾張照片會送到 Google 的 Gemini 讀取：只進這一次請求，' +
+          ? `請不要拍到人臉或文件。按下去這幾張照片會${where().to}讀取：只進這一次請求，` +
             '不存進資料庫、不留在這台裝置以外的地方。但它確實會離開這台裝置，' +
-            '而免費方案的內容 Google 可能用於改善產品並經人工審閱。不想送就用下面那條路。'
-          : '按下去會把你上面打的那段字送到 Google 的 Gemini：只進這一次請求，' +
+            `${where().whose}不想送就用下面那條路。`
+          : `按下去會把你上面打的那段字${where().to}：只進這一次請求，` +
             '不存進資料庫。一張照片都不會送（你現在也沒選）。' +
-            '而免費方案的內容 Google 可能用於改善產品並經人工審閱。不想送就用下面那條路。'));
+            `${where().whose}不想送就用下面那條路。`));
       pad.appendChild(el('div', { class: 'ai-note' },
         '這幾張跟「產出圖片」分頁是同一批照片，選一次兩邊都用得到。'));
 
@@ -1190,7 +1193,7 @@ export default {
         st.asking)));
 
       pad.appendChild(el('div', { class: 'ai-note', id: 'ai-est-privacy' },
-        '按下去會把上面那份指令裡的數字送到 Google 的 Gemini，一張照片都不會送。第一次會先列出內容，問過你才送。' +
+        `按下去會把上面那份指令裡的數字${where().to}，一張照片都不會送。第一次會先列出內容，問過你才送。` +
         '回來的報告不寫進你的飲食紀錄，只留在這台裝置上；切日期、切分頁都不會弄掉它，' +
         '但重新載入或關掉 app，還在跑的那一次就救不回來了。'));
 
@@ -1313,9 +1316,9 @@ export default {
 
       // 這一段是她唯一會看到「照片離開這台裝置」的地方，所以講清楚，不含混。
       pad.appendChild(el('div', { class: 'ai-note', id: 'ai-label-privacy' },
-        '按下去這幾張照片會送到 Google 的 Gemini 讀取：只進這一次請求，' +
+        `按下去這幾張照片會${where().to}讀取：只進這一次請求，` +
         '不存進資料庫、不留在這台裝置以外的地方。但它確實會離開這台裝置，' +
-        '而免費方案的內容 Google 可能用於改善產品並經人工審閱。不想送就用下面那條路。'));
+        `${where().whose}不想送就用下面那條路。`));
 
       appendAiError(pad, 'ai-label-aierror');
 

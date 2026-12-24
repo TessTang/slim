@@ -30,8 +30,9 @@ export function askBox({ title, body, yes, no, testid, safeFirst }) {
   });
 }
 
-export const askReportConsent = (withPeriod) => askBox({
-  title: '把這份報告送到 Google？',
+// where 是 own-key.js 的 destinationOf()：有填自己的金鑰就講那一家。
+export const askReportConsent = (withPeriod, where = { own: false, name: 'Google' }) => askBox({
+  title: `把這份報告送到 ${where.name}？`,
   testid: 'report-consent',
   body: [
     el('p', { class: 'box-p' }, '會送出這段期間的：'),
@@ -40,7 +41,9 @@ export const askReportConsent = (withPeriod) => askBox({
       el('li', null, '每天的熱量、營養素、喝水、有氧和重訓'),
       el('li', null, '體重、體脂率、肌肉量等量測，以及圍度'),
       withPeriod ? el('li', { dataset: { testid: 'report-consent-period' } }, '哪幾天是生理期') : null),
-    el('p', { class: 'box-p' }, '姓名、Email 和健康狀況不會送出。資料會送到 Google Gemini 的免費服務，Google 可能用於改善產品，也可能有人工審閱。'),
+    el('p', { class: 'box-p', dataset: { testid: 'report-consent-where' } }, where.own
+      ? `姓名、Email 和健康狀況不會送出。資料會${where.to}。${where.whose}`
+      : '姓名、Email 和健康狀況不會送出。資料會送到 Google Gemini 的免費服務，Google 可能用於改善產品，也可能有人工審閱。'),
     el('p', { class: 'box-p' }, '不想送的話，用下面的「產生指令並複製」，自己貼到你信任的 AI。'),
   ],
   yes: '同意並送出',

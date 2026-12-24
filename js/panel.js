@@ -630,6 +630,7 @@ export function openPanel(ctx) {
     try { keys.set(r.config); } catch (err) { bar.fail(`這台裝置存不進去（可能是無痕模式）。${(err && err.message) || err}`, ''); return false; }
     keyDraft = null;
     render();
+    if (typeof ctx.onKeyChanged === 'function') ctx.onKeyChanged();   // AI 頁寫的「會送到哪一家」要跟著換
     bar.saved(`已儲存在這台裝置。之後問 AI 會先用你的 ${PROVIDERS[r.config.provider].label} 金鑰`);
     return true;
   }
@@ -679,6 +680,7 @@ export function openPanel(ctx) {
         btn('清除金鑰', 'key-clear', () => {
           try { keys.set(null); } catch (err) { bar.fail(err); return; }
           keyDraft = null; keyModels = null; render();
+          if (typeof ctx.onKeyChanged === 'function') ctx.onKeyChanged();
           bar.saved('已清除，之後用共用額度');
         })) : null,
       have && !PROVIDERS[have.provider].noList && d.provider === have.provider ? el('div', { class: 'panel-btns' },
